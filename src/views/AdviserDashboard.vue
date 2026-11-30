@@ -182,15 +182,26 @@ async function applySuggestion(text) {
 // ─── Attendance state ────────────────────────────────────────
 const MONTHS = ['JUN','JUL','AUG','SEP','OCT','NOV','DEC','JAN','FEB','MAR','APR']
 const schoolYear = ref('2026-2027')
-// classDays[month] = total school days entered by adviser
 const sf2Month  = ref('JUN')
+// classDays[month] = total school days (kept for SF9 card)
 const classDays = ref({})
-// attendanceMap[lrn][month] = days present
+// attendanceMap[lrn][month] = days present (kept for SF9 card)
 const attendanceMap = ref({})
-// save indicator: key = 'lrn:month' or 'class:month'
+// save indicator for SF9 monthly inputs
 const saving = ref({})
 // attendance error
 const attendanceError = ref('')
+
+// ── Daily SF2 attendance state ──────────────────────────────
+// selectedDate: the school day being marked (YYYY-MM-DD)
+const today = new Date()
+const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`
+const selectedDate = ref(todayStr)
+// dailyMap[lrn][date] = 'P'|'A'|'T'|'C'
+const dailyMap = ref({})
+const dailySaving = ref({})  // lrn → true while saving
+const dailyError  = ref('')
+const dailyLoaded = ref(false) // has data been fetched for the current date range
 
 onMounted(async () => {
   await initializeAdviserData()
@@ -215,6 +226,7 @@ async function initializeAdviserData() {
 
     await fetchStudents()
     await fetchAttendanceData()
+    await fetchDailyAttendance()
     await fetchCommentsData()
   } catch (err) {
     errorMessage.value = err.message
@@ -331,6 +343,88 @@ function getTotalAbsent(lrn) {
 function getTotalClassDays() {
   return MONTHS.reduce((sum, m) => sum + (classDays.value[m] ?? 0), 0)
 }
+
+// ─── Daily SF2 attendance helpers ─────────────────────────────
+// Return the MONTH key (e.g. 'JUN') for a YYYY-MM-DD date string
+const MONTH_NUM_TO_KEY = { 1:'JAN',2:'FEB',3:'MAR',4:'APR',6:'JUN',7:'JUL',8:'AUG',9:'SEP',10:'OCT',11:'NOV',12:'DEC' }
+
+function monthKeyForDate(dateStr) {
+  const m = parseInt(dateStr.split('-')[1], 10)
+  return MONTH_NUM_TO_KEY[m] || ''
+}
+
+// Get status for a learner on a date ('P' by default = present)
+function getDailyStatus(lrn, date) {
+  return dailyMap.value[lrn]?.[date] ?? 'P'
+}
+
+// Fetch all daily attendance records for the whole school year (once per session load)
+async function fetchDailyAttendance() {
+  if (!mySection.value) return
+  dailyError.value = ''
+  const { data, error: err } = await supabase
+    .from('attendance_daily')
+    .select('lrn, date, status')
+    .eq('section', mySection.value)
+    .eq('school_year', schoolYear.value)
+  if (err) { dailyError.value = `Failed to load daily attendance: ${err.message}`; return }
+  const dm = {}
+  ;(data || []).forEach(r => {
+    if (!dm[r.lrn]) dm[r.lrn] = {}
+    dm[r.lrn][r.date] = r.status
+  })
+  dailyMap.value = dm
+  dailyLoaded.value = true
+}
+
+// Set a student's status for the selected date and upsert to DB
+async function setDailyStatus(lrn, status) {
+  if (!mySection.value || !selectedDate.value) return
+  const date = selectedDate.value
+  // Update local map optimistically
+  if (!dailyMap.value[lrn]) dailyMap.value[lrn] = {}
+  dailyMap.value[lrn][date] = status
+  dailySaving.value[lrn] = true
+  const { error: err } = await supabase
+    .from('attendance_daily')
+    .upsert(
+      { lrn, section: mySection.value, school_year: schoolYear.value, date, status },
+      { onConflict: 'lrn,school_year,date' }
+    )
+  dailySaving.value[lrn] = false
+  if (err) dailyError.value = `Save failed: ${err.message}`
+}
+
+// Mark all students for the selected date as Present (bulk)
+async function markAllPresent() {
+  const date = selectedDate.value
+  if (!date || !mySection.value) return
+  const lrns = students.value.map(s => s.lrn)
+  // Optimistic update
+  lrns.forEach(lrn => {
+    if (!dailyMap.value[lrn]) dailyMap.value[lrn] = {}
+    dailyMap.value[lrn][date] = 'P'
+  })
+  const rows = lrns.map(lrn => ({ lrn, section: mySection.value, school_year: schoolYear.value, date, status: 'P' }))
+  const { error: err } = await supabase
+    .from('attendance_daily')
+    .upsert(rows, { onConflict: 'lrn,school_year,date' })
+  if (err) dailyError.value = `Bulk save failed: ${err.message}`
+}
+
+// Summary counts for the selected date
+const dateAbsentCount = computed(() =>
+  students.value.filter(s => getDailyStatus(s.lrn, selectedDate.value) === 'A').length
+)
+const dateTardyCount = computed(() =>
+  students.value.filter(s => getDailyStatus(s.lrn, selectedDate.value) === 'T').length
+)
+const dateCuttingCount = computed(() =>
+  students.value.filter(s => getDailyStatus(s.lrn, selectedDate.value) === 'C').length
+)
+const datePresentCount = computed(() =>
+  students.value.filter(s => getDailyStatus(s.lrn, selectedDate.value) === 'P').length
+)
 
 // ─── Roster helpers ───────────────────────────────────────────
 async function addStudent() {
@@ -748,12 +842,13 @@ function printCard() {
     <!-- ══════════════════════════════ ATTENDANCE TAB ══════════════════════════ -->
     <template v-if="!loading && mySection && activeTab === 'attendance'">
 
-      <!-- Attendance toolbar: school year selector -->
+      <!-- ── Top toolbar ───────────────────────────────────────────────────── -->
       <div class="bg-white p-4 border border-slate-200 rounded-lg shadow-sm flex flex-wrap items-center gap-4">
+        <!-- School year (affects both daily and SF9 monthly data) -->
         <label class="text-sm font-bold text-slate-700">School Year:</label>
         <select
           v-model="schoolYear"
-          @change="fetchAttendanceData"
+          @change="fetchAttendanceData(); fetchDailyAttendance()"
           class="p-2 border rounded text-sm"
         >
           <option>2024-2025</option>
@@ -761,11 +856,10 @@ function printCard() {
           <option>2026-2027</option>
           <option>2027-2028</option>
         </select>
-        <span class="text-xs text-slate-500">Changes are saved automatically on blur.</span>
-        <span v-if="attendanceError" class="text-xs text-red-600 font-medium">{{ attendanceError }}</span>
 
         <!-- SF2 print selector -->
-        <label class="text-sm font-bold text-slate-700 ml-4">Print SF2 for month:</label>
+        <span class="border-l border-slate-300 h-6 mx-1 hidden sm:inline"></span>
+        <label class="text-sm font-bold text-slate-700">Print SF2 for month:</label>
         <select v-model="sf2Month" class="p-2 border rounded text-sm">
           <option v-for="m in ['JUN','JUL','AUG','SEP','OCT','NOV','DEC','JAN','FEB','MAR','APR']" :key="m" :value="m">{{ m }}</option>
         </select>
@@ -774,107 +868,196 @@ function printCard() {
           class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition">
           🖨 Print SF2
         </button>
+
+        <span v-if="dailyError" class="text-xs text-red-600 font-medium ml-2">{{ dailyError }}</span>
       </div>
 
-      <!-- Attendance Grid -->
-      <div class="bg-white border border-slate-300 shadow-sm overflow-x-auto">
-        <table class="border-collapse text-xs" style="min-width: max-content;">
-          <!-- ── Header ── -->
-          <thead>
-            <tr class="bg-[#002060] text-white font-bold uppercase tracking-wide">
-              <th class="p-2 border border-slate-500 text-center w-8">#</th>
-              <th class="p-2 border border-slate-500 text-left w-52">LEARNER'S NAME</th>
-              <th v-for="m in MONTHS" :key="m" class="p-2 border border-slate-500 text-center w-16">{{ m }}</th>
-              <th class="p-2 border border-slate-500 text-center w-16 bg-[#001848]">TOTAL<br>PRESENT</th>
-              <th class="p-2 border border-slate-500 text-center w-16 bg-[#001848]">TOTAL<br>ABSENT</th>
-            </tr>
-          </thead>
+      <!-- ── Daily Attendance Marking Panel ──────────────────────────────── -->
+      <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
 
-          <tbody>
-            <!-- ── Class Days row ── -->
-            <tr class="bg-slate-100">
-              <td class="p-1 border border-slate-400 text-center font-bold text-slate-500"></td>
-              <td class="p-2 border border-slate-400 font-bold text-slate-700 text-right pr-3">No. of Class Days</td>
-              <td v-for="m in MONTHS" :key="m" class="p-1 border border-slate-400 text-center">
-                <div class="relative">
-                  <input
-                    type="number"
-                    min="0"
-                    max="31"
-                    :value="classDays[m] ?? 0"
-                    @blur="saveClassDays(m, $event.target.value)"
-                    class="w-14 text-center border border-slate-300 rounded p-1 font-bold text-slate-800 bg-white focus:border-blue-400 focus:outline-none"
-                  />
-                  <span v-if="saving[`class:${m}`]" class="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                </div>
-              </td>
-              <td class="p-2 border border-slate-400 text-center font-bold text-slate-700">{{ getTotalClassDays() }}</td>
-              <td class="p-2 border border-slate-400"></td>
-            </tr>
+        <!-- Panel header -->
+        <div class="bg-[#002060] px-5 py-3 flex flex-wrap items-center gap-4">
+          <span class="text-white font-bold text-sm tracking-wide">📅 SF2 — Daily Attendance Entry</span>
+          <div class="flex items-center gap-2 ml-auto">
+            <label class="text-blue-200 text-xs font-semibold">Date:</label>
+            <input
+              type="date"
+              v-model="selectedDate"
+              class="text-sm border border-blue-400 rounded px-2 py-1 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300"
+            />
+            <button
+              @click="markAllPresent"
+              class="px-3 py-1 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded transition">
+              ✓ All Present
+            </button>
+          </div>
+        </div>
 
-            <!-- ── MALE section divider ── -->
-            <tr class="bg-[#002060] text-white">
-              <td colspan="14" class="p-1.5 pl-3 border border-slate-500 font-bold text-xs tracking-widest">MALE</td>
-            </tr>
+        <!-- Summary bar for selected date -->
+        <div class="bg-slate-50 border-b border-slate-200 px-5 py-2 flex flex-wrap gap-6 text-xs font-semibold">
+          <span class="text-slate-500">{{ selectedDate }}</span>
+          <span class="text-emerald-700">✓ Present: {{ datePresentCount }}</span>
+          <span class="text-red-600">✗ Absent: {{ dateAbsentCount }}</span>
+          <span class="text-amber-600">⏰ Tardy: {{ dateTardyCount }}</span>
+          <span class="text-purple-700">✂ Cutting: {{ dateCuttingCount }}</span>
+          <span class="text-slate-400 ml-auto italic">Click a status button to mark — saves automatically</span>
+        </div>
 
-            <tr v-for="(s, index) in maleStudents" :key="s.id" class="hover:bg-blue-50/40 border-b border-slate-200">
-              <td class="p-2 border border-slate-300 text-center font-bold text-slate-500">{{ index + 1 }}</td>
-              <td class="p-2 border border-slate-300 font-bold text-slate-800">{{ s.name }}</td>
-              <td v-for="m in MONTHS" :key="m" class="p-1 border border-slate-300 text-center">
-                <div class="relative flex flex-col items-center gap-0.5">
-                  <input
-                    type="number"
-                    min="0"
-                    :max="classDays[m] ?? 31"
-                    :value="getDaysPresent(s.lrn, m)"
-                    @blur="saveAttendance(s.lrn, m, $event.target.value)"
-                    class="w-14 text-center border border-slate-300 rounded p-1 bg-white focus:border-emerald-400 focus:outline-none"
-                    :class="{ 'border-amber-300 bg-amber-50': saving[`${s.lrn}:${m}`] }"
-                  />
-                  <span class="text-[9px] text-red-500 font-semibold leading-none">Abs: {{ getDaysAbsent(s.lrn, m) }}</span>
-                  <span v-if="saving[`${s.lrn}:${m}`]" class="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                </div>
-              </td>
-              <td class="p-2 border border-slate-300 text-center font-bold text-emerald-700">{{ getTotalPresent(s.lrn) }}</td>
-              <td class="p-2 border border-slate-300 text-center font-bold text-red-600">{{ getTotalAbsent(s.lrn) }}</td>
-            </tr>
+        <!-- Codes legend -->
+        <div class="bg-blue-50 border-b border-blue-100 px-5 py-1.5 flex flex-wrap gap-5 text-[11px]">
+          <span class="font-bold text-slate-600">CODES:</span>
+          <span class="flex items-center gap-1"><span class="inline-block w-5 h-5 rounded bg-emerald-100 border border-emerald-400 text-center font-bold text-emerald-700 leading-5">P</span> Present (blank)</span>
+          <span class="flex items-center gap-1"><span class="inline-block w-5 h-5 rounded bg-red-100 border border-red-400 text-center font-bold text-red-700 leading-5">A</span> Absent (x)</span>
+          <span class="flex items-center gap-1"><span class="inline-block w-5 h-5 rounded bg-amber-100 border border-amber-400 text-center font-bold text-amber-700 leading-5">T</span> Tardy / Late</span>
+          <span class="flex items-center gap-1"><span class="inline-block w-5 h-5 rounded bg-purple-100 border border-purple-400 text-center font-bold text-purple-700 leading-5">C</span> Cutting Classes</span>
+        </div>
 
-            <tr v-if="maleStudents.length === 0">
-              <td colspan="14" class="p-3 text-center text-slate-400 font-medium border border-slate-300">No Male students recorded.</td>
-            </tr>
+        <!-- Attendance marking table -->
+        <div class="overflow-x-auto">
+          <table class="w-full border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 text-slate-700 text-xs font-bold uppercase">
+                <th class="p-2 border border-slate-300 text-center w-8">#</th>
+                <th class="p-2 border border-slate-300 text-left w-56">LEARNER'S NAME</th>
+                <th class="p-2 border border-slate-300 text-center w-24">SEX</th>
+                <th class="p-2 border border-slate-300 text-center" colspan="4">STATUS FOR {{ selectedDate }}</th>
+                <th class="p-2 border border-slate-300 text-center w-20 bg-yellow-50">CURRENT</th>
+              </tr>
+            </thead>
+            <tbody>
 
-            <!-- ── FEMALE section divider ── -->
-            <tr class="bg-[#002060] text-white">
-              <td colspan="14" class="p-1.5 pl-3 border border-slate-500 font-bold text-xs tracking-widest">FEMALE</td>
-            </tr>
+              <!-- ── MALE ── -->
+              <tr class="bg-[#002060] text-white">
+                <td colspan="8" class="p-1.5 pl-4 border border-slate-500 font-bold text-xs tracking-widest">MALE</td>
+              </tr>
+              <tr v-for="(s, idx) in maleStudents" :key="s.id"
+                class="border-b border-slate-200 transition-colors"
+                :class="{
+                  'bg-white hover:bg-slate-50': getDailyStatus(s.lrn, selectedDate) === 'P',
+                  'bg-red-50 hover:bg-red-100':    getDailyStatus(s.lrn, selectedDate) === 'A',
+                  'bg-amber-50 hover:bg-amber-100': getDailyStatus(s.lrn, selectedDate) === 'T',
+                  'bg-purple-50 hover:bg-purple-100': getDailyStatus(s.lrn, selectedDate) === 'C',
+                }">
+                <td class="p-2 border border-slate-300 text-center font-bold text-slate-500 text-xs">{{ idx + 1 }}</td>
+                <td class="p-2 border border-slate-300 font-semibold text-slate-800">
+                  {{ s.name }}
+                  <span v-if="dailySaving[s.lrn]" class="ml-1 inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse align-middle"></span>
+                </td>
+                <td class="p-2 border border-slate-300 text-center text-xs text-slate-500">{{ s.sex === 'M' ? '♂ Male' : '♀ Female' }}</td>
+                <!-- P button -->
+                <td class="p-1 border border-slate-300 text-center">
+                  <button
+                    @click="setDailyStatus(s.lrn, 'P')"
+                    :class="['w-9 h-8 rounded font-bold text-xs transition border', getDailyStatus(s.lrn, selectedDate) === 'P' ? 'bg-emerald-500 text-white border-emerald-600 shadow-inner' : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100']">
+                    P
+                  </button>
+                </td>
+                <!-- A button -->
+                <td class="p-1 border border-slate-300 text-center">
+                  <button
+                    @click="setDailyStatus(s.lrn, 'A')"
+                    :class="['w-9 h-8 rounded font-bold text-xs transition border', getDailyStatus(s.lrn, selectedDate) === 'A' ? 'bg-red-500 text-white border-red-600 shadow-inner' : 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100']">
+                    A
+                  </button>
+                </td>
+                <!-- T button -->
+                <td class="p-1 border border-slate-300 text-center">
+                  <button
+                    @click="setDailyStatus(s.lrn, 'T')"
+                    :class="['w-9 h-8 rounded font-bold text-xs transition border', getDailyStatus(s.lrn, selectedDate) === 'T' ? 'bg-amber-500 text-white border-amber-600 shadow-inner' : 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100']">
+                    T
+                  </button>
+                </td>
+                <!-- C button -->
+                <td class="p-1 border border-slate-300 text-center">
+                  <button
+                    @click="setDailyStatus(s.lrn, 'C')"
+                    :class="['w-9 h-8 rounded font-bold text-xs transition border', getDailyStatus(s.lrn, selectedDate) === 'C' ? 'bg-purple-500 text-white border-purple-600 shadow-inner' : 'bg-purple-50 text-purple-700 border-purple-300 hover:bg-purple-100']">
+                    C
+                  </button>
+                </td>
+                <!-- Current status badge -->
+                <td class="p-2 border border-slate-300 text-center bg-yellow-50">
+                  <span :class="[
+                    'inline-block px-2 py-0.5 rounded font-bold text-xs',
+                    getDailyStatus(s.lrn, selectedDate) === 'P' ? 'bg-emerald-100 text-emerald-800' :
+                    getDailyStatus(s.lrn, selectedDate) === 'A' ? 'bg-red-100 text-red-800' :
+                    getDailyStatus(s.lrn, selectedDate) === 'T' ? 'bg-amber-100 text-amber-800' :
+                    'bg-purple-100 text-purple-800'
+                  ]">
+                    {{ getDailyStatus(s.lrn, selectedDate) === 'P' ? 'Present' : getDailyStatus(s.lrn, selectedDate) === 'A' ? 'Absent' : getDailyStatus(s.lrn, selectedDate) === 'T' ? 'Tardy' : 'Cutting' }}
+                  </span>
+                </td>
+              </tr>
+              <tr v-if="maleStudents.length === 0">
+                <td colspan="8" class="p-3 text-center text-slate-400 text-xs border border-slate-300">No Male students recorded.</td>
+              </tr>
 
-            <tr v-for="(s, index) in femaleStudents" :key="s.id" class="hover:bg-pink-50/40 border-b border-slate-200">
-              <td class="p-2 border border-slate-300 text-center font-bold text-slate-500">{{ index + 1 }}</td>
-              <td class="p-2 border border-slate-300 font-bold text-slate-800">{{ s.name }}</td>
-              <td v-for="m in MONTHS" :key="m" class="p-1 border border-slate-300 text-center">
-                <div class="relative flex flex-col items-center gap-0.5">
-                  <input
-                    type="number"
-                    min="0"
-                    :max="classDays[m] ?? 31"
-                    :value="getDaysPresent(s.lrn, m)"
-                    @blur="saveAttendance(s.lrn, m, $event.target.value)"
-                    class="w-14 text-center border border-slate-300 rounded p-1 bg-white focus:border-emerald-400 focus:outline-none"
-                    :class="{ 'border-amber-300 bg-amber-50': saving[`${s.lrn}:${m}`] }"
-                  />
-                  <span class="text-[9px] text-red-500 font-semibold leading-none">Abs: {{ getDaysAbsent(s.lrn, m) }}</span>
-                  <span v-if="saving[`${s.lrn}:${m}`]" class="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                </div>
-              </td>
-              <td class="p-2 border border-slate-300 text-center font-bold text-emerald-700">{{ getTotalPresent(s.lrn) }}</td>
-              <td class="p-2 border border-slate-300 text-center font-bold text-red-600">{{ getTotalAbsent(s.lrn) }}</td>
-            </tr>
+              <!-- ── FEMALE ── -->
+              <tr class="bg-[#002060] text-white">
+                <td colspan="8" class="p-1.5 pl-4 border border-slate-500 font-bold text-xs tracking-widest">FEMALE</td>
+              </tr>
+              <tr v-for="(s, idx) in femaleStudents" :key="s.id"
+                class="border-b border-slate-200 transition-colors"
+                :class="{
+                  'bg-white hover:bg-slate-50': getDailyStatus(s.lrn, selectedDate) === 'P',
+                  'bg-red-50 hover:bg-red-100':    getDailyStatus(s.lrn, selectedDate) === 'A',
+                  'bg-amber-50 hover:bg-amber-100': getDailyStatus(s.lrn, selectedDate) === 'T',
+                  'bg-purple-50 hover:bg-purple-100': getDailyStatus(s.lrn, selectedDate) === 'C',
+                }">
+                <td class="p-2 border border-slate-300 text-center font-bold text-slate-500 text-xs">{{ idx + 1 }}</td>
+                <td class="p-2 border border-slate-300 font-semibold text-slate-800">
+                  {{ s.name }}
+                  <span v-if="dailySaving[s.lrn]" class="ml-1 inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse align-middle"></span>
+                </td>
+                <td class="p-2 border border-slate-300 text-center text-xs text-slate-500">{{ s.sex === 'M' ? '♂ Male' : '♀ Female' }}</td>
+                <td class="p-1 border border-slate-300 text-center">
+                  <button
+                    @click="setDailyStatus(s.lrn, 'P')"
+                    :class="['w-9 h-8 rounded font-bold text-xs transition border', getDailyStatus(s.lrn, selectedDate) === 'P' ? 'bg-emerald-500 text-white border-emerald-600 shadow-inner' : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100']">
+                    P
+                  </button>
+                </td>
+                <td class="p-1 border border-slate-300 text-center">
+                  <button
+                    @click="setDailyStatus(s.lrn, 'A')"
+                    :class="['w-9 h-8 rounded font-bold text-xs transition border', getDailyStatus(s.lrn, selectedDate) === 'A' ? 'bg-red-500 text-white border-red-600 shadow-inner' : 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100']">
+                    A
+                  </button>
+                </td>
+                <td class="p-1 border border-slate-300 text-center">
+                  <button
+                    @click="setDailyStatus(s.lrn, 'T')"
+                    :class="['w-9 h-8 rounded font-bold text-xs transition border', getDailyStatus(s.lrn, selectedDate) === 'T' ? 'bg-amber-500 text-white border-amber-600 shadow-inner' : 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100']">
+                    T
+                  </button>
+                </td>
+                <td class="p-1 border border-slate-300 text-center">
+                  <button
+                    @click="setDailyStatus(s.lrn, 'C')"
+                    :class="['w-9 h-8 rounded font-bold text-xs transition border', getDailyStatus(s.lrn, selectedDate) === 'C' ? 'bg-purple-500 text-white border-purple-600 shadow-inner' : 'bg-purple-50 text-purple-700 border-purple-300 hover:bg-purple-100']">
+                    C
+                  </button>
+                </td>
+                <td class="p-2 border border-slate-300 text-center bg-yellow-50">
+                  <span :class="[
+                    'inline-block px-2 py-0.5 rounded font-bold text-xs',
+                    getDailyStatus(s.lrn, selectedDate) === 'P' ? 'bg-emerald-100 text-emerald-800' :
+                    getDailyStatus(s.lrn, selectedDate) === 'A' ? 'bg-red-100 text-red-800' :
+                    getDailyStatus(s.lrn, selectedDate) === 'T' ? 'bg-amber-100 text-amber-800' :
+                    'bg-purple-100 text-purple-800'
+                  ]">
+                    {{ getDailyStatus(s.lrn, selectedDate) === 'P' ? 'Present' : getDailyStatus(s.lrn, selectedDate) === 'A' ? 'Absent' : getDailyStatus(s.lrn, selectedDate) === 'T' ? 'Tardy' : 'Cutting' }}
+                  </span>
+                </td>
+              </tr>
+              <tr v-if="femaleStudents.length === 0">
+                <td colspan="8" class="p-3 text-center text-slate-400 text-xs border border-slate-300">No Female students recorded.</td>
+              </tr>
 
-            <tr v-if="femaleStudents.length === 0">
-              <td colspan="14" class="p-3 text-center text-slate-400 font-medium border border-slate-300">No Female students recorded.</td>
-            </tr>
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
       </div>
 
     </template>

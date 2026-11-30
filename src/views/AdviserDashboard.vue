@@ -404,7 +404,7 @@ const SUBJECTS_SF9 = [
   { key: 'MAPEH',       label: 'MAPEH',                           sub: false, composite: true },
   { key: 'MA',          label: '  Music and Arts',                sub: true  },
   { key: 'PEH',         label: '  Physical Education and Health', sub: true  },
-  { key: 'SPFL',        label: 'SPFL (Korean)',                   sub: false },
+  { key: 'SPFL',        label: 'SPFL (Korean)',                   sub: false, elective: true },
 ]
 
 const SF9_MONTHS = ['Jun','Jul','Aug','Sep','Oct','Nov','Dec','Jan','Feb','Mar','Apr']
@@ -419,6 +419,10 @@ function gradeVal(lrn, subject, term) {
   return g ? g.grade : ''
 }
 
+function hasElective(lrn, key) {
+  return printCardGrades.value.some(r => String(r.lrn).trim() === String(lrn).trim() && r.subject === key)
+}
+
 function subjectAvg(lrn, subject) {
   if (subject === 'MAPEH') {
     const maAvg = subjectAvg(lrn, 'MA')
@@ -427,13 +431,13 @@ function subjectAvg(lrn, subject) {
     if (!vals.length) return ''
     return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
   }
-  const vals = ['term 1','term 2','term 3'].map(t => Number(gradeVal(lrn, subject, t))).filter(v => v > 0)
-  if (!vals.length) return ''
+  const vals = ['term 1','term 2','term 3'].map(t => Number(gradeVal(lrn, subject, t)))
+  if (vals.some(v => !(v > 0))) return ''
   return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
 }
 
 function finalAvg(lrn) {
-  const forAvg = SUBJECTS_SF9.filter(s => !s.sub)
+  const forAvg = SUBJECTS_SF9.filter(s => !s.sub && (!s.elective || hasElective(lrn, s.key)))
   const avgs = forAvg.map(s => Number(subjectAvg(lrn, s.key))).filter(v => v > 0)
   if (!avgs.length) return ''
   return (avgs.reduce((a, b) => a + b, 0) / avgs.length).toFixed(0)
@@ -1172,7 +1176,7 @@ function printCard() {
                         <td style="border:1px solid #000;padding:2px;text-align:center;font-weight:bold;">{{ subjectAvg(printingStudent.lrn, subj.key) || '' }}</td>
                         <td style="border:1px solid #000;padding:2px;text-align:center;font-size:7pt;">{{ gradeRemarks(subjectAvg(printingStudent.lrn, subj.key)) }}</td>
                       </tr>
-                      <tr v-else>
+                      <tr v-else-if="!subj.elective || hasElective(printingStudent.lrn, subj.key)">
                         <td style="border:1px solid #000;padding:2px 3px;">{{ subj.label }}</td>
                         <td style="border:1px solid #000;padding:2px;text-align:center;">{{ gradeVal(printingStudent.lrn, subj.key, 'term 1') || '' }}</td>
                         <td style="border:1px solid #000;padding:2px;text-align:center;">{{ gradeVal(printingStudent.lrn, subj.key, 'term 2') || '' }}</td>

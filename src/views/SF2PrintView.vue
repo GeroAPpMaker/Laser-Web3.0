@@ -215,7 +215,8 @@ onMounted(async () => {
     const year     = mon >= 6 ? syStart : syStart + 1
     const monthStr = String(mon).padStart(2, '0')
     const dateFrom = `${year}-${monthStr}-01`
-    const dateTo   = `${year}-${monthStr}-31`
+    const lastDay  = new Date(year, mon, 0).getDate()  // day 0 of next month = last day of this month
+    const dateTo   = `${year}-${monthStr}-${String(lastDay).padStart(2, '0')}`
 
     const { data: adData, error: adErr } = await supabase
       .from('attendance_daily')

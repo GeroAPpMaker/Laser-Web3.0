@@ -38,7 +38,8 @@ const subjectsList = ref([
   'ValuesEd',
   'TLE',
   'MA',
-  'PEH'
+  'PEH',
+  'SPFL',
 ])
 
 // Filters
@@ -66,7 +67,50 @@ const newTeacher = ref({ name: '', email: '', role: 'teacher' })
 const newAssignment = ref({ teacher_email: '', section: '', subject: '', school_year: '2026-2027' })
 const newAdviserSection = ref({ teacher_email: '', section: '', school_year: '2026-2027' })
 const newStudent = ref({ lrn: '', name: '', sex: 'M', section: '', birthday: '', grade_level: '' })
-const newGrade = ref({ lrn: '', subject: '', section: '', term: 'term 1', grade: '', teacher_email: '' })
+const newGrade = ref({ lrn: '', subject: '', section: '', term: 'term 1', grade: '', teacher_email: '', school_year: '2026-2027' })
+
+// SPFL elective assignment panel
+const spflPanel = ref(false)
+const spflSection = ref('')
+const spflTeacherEmail = ref('')
+const spflSelected = ref([])   // array of LRN strings for Vue reactivity
+const spflAssigning = ref(false)
+
+const spflSectionStudents = computed(() =>
+  spflSection.value ? students.value.filter(s => s.section === spflSection.value) : []
+)
+const spflEnrolledLrns = computed(() => {
+  // LRNs that already have at least one SPFL grade row in the loaded grades list
+  const set = new Set()
+  grades.value.filter(g => g.subject === 'SPFL').forEach(g => set.add(String(g.lrn).trim()))
+  return set
+})
+
+function toggleSpflStudent(lrn) {
+  const idx = spflSelected.value.indexOf(lrn)
+  if (idx >= 0) spflSelected.value.splice(idx, 1)
+  else spflSelected.value.push(lrn)
+}
+
+async function assignSpfl() {
+  const toAssign = spflSelected.value.filter(lrn => !spflEnrolledLrns.value.has(lrn))
+  if (!toAssign.length) { errorMessage.value = 'No new students selected (already enrolled ones are skipped).'; return }
+  spflAssigning.value = true
+  errorMessage.value = ''
+  const rows = []
+  for (const lrn of toAssign) {
+    const stu = students.value.find(s => String(s.lrn).trim() === lrn)
+    for (const term of ['term 1', 'term 2', 'term 3']) {
+      rows.push({ lrn, subject: 'SPFL', section: stu?.section || spflSection.value, term, grade: 0, teacher_email: spflTeacherEmail.value, school_year: '2026-2027' })
+    }
+  }
+  const { error } = await supabase.from('grades').insert(rows)
+  spflAssigning.value = false
+  if (error) { errorMessage.value = `Failed to assign SPFL: ${error.message}`; return }
+  showSuccess(`SPFL assigned to ${toAssign.length} student(s). Update their grades in the table below.`)
+  spflSelected.value = []
+  await fetchGrades()
+}
 
 // Distinct options for filter dropdowns
 const uniqueSections = computed(() => {
@@ -383,7 +427,7 @@ async function addGrade() {
     errorMessage.value = `Failed to add grade: ${error.message}`
     return
   }
-  newGrade.value = { lrn: '', subject: '', section: '', term: 'term 1', grade: '', teacher_email: '' }
+  newGrade.value = { lrn: '', subject: '', section: '', term: 'term 1', grade: '', teacher_email: '', school_year: '2026-2027' }
   await fetchGrades()
   if (activeTab.value === 'summary') fetchSummaryGrades()
 }
@@ -461,7 +505,7 @@ const SUBJECTS_SF9 = [
   { key: 'MAPEH',       label: 'MAPEH',                            sub: false, composite: true },
   { key: 'MA',          label: '  Music and Arts',                 sub: true  },
   { key: 'PEH',         label: '  Physical Education and Health',  sub: true  },
-  { key: 'SPFL',        label: 'SPFL (Korean)',                    sub: false },
+  { key: 'SPFL',        label: 'SPFL (Korean)',                    sub: false, elective: true },
 ]
 
 const SF9_MONTHS = ['Jun','Jul','Aug','Sep','Oct','Nov','Dec','Jan','Feb','Mar','Apr']
@@ -476,6 +520,10 @@ function gradeVal(lrn, subject, term) {
   return g ? g.grade : ''
 }
 
+function hasElective(lrn, key) {
+  return printCardGrades.value.some(r => String(r.lrn).trim() === String(lrn).trim() && r.subject === key)
+}
+
 function subjectAvg(lrn, subject) {
   // MAPEH average = average of MA and PEH averages
   if (subject === 'MAPEH') {
@@ -485,15 +533,16 @@ function subjectAvg(lrn, subject) {
     if (!vals.length) return ''
     return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
   }
-  const vals = ['term 1','term 2','term 3'].map(t => Number(gradeVal(lrn, subject, t))).filter(v => v > 0)
-  if (!vals.length) return ''
+  const vals = ['term 1','term 2','term 3'].map(t => Number(gradeVal(lrn, subject, t)))
+  if (vals.some(v => !(v > 0))) return ''
   return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
 }
 
 function finalAvg(lrn) {
-  // General average uses: Filipino, English, Math, Science, AP, ValuesEd, TLE, MAPEH, SPFL
+  // General average uses: Filipino, English, Math, Science, AP, ValuesEd, TLE, MAPEH
+  // + SPFL only if the student is enrolled in it (elective)
   // MA and PEH sub-rows are excluded — MAPEH composite row is used instead
-  const forAvg = SUBJECTS_SF9.filter(s => !s.sub)
+  const forAvg = SUBJECTS_SF9.filter(s => !s.sub && (!s.elective || hasElective(lrn, s.key)))
   const avgs = forAvg.map(s => Number(subjectAvg(lrn, s.key))).filter(v => v > 0)
   if (!avgs.length) return ''
   return (avgs.reduce((a, b) => a + b, 0) / avgs.length).toFixed(0)
@@ -888,6 +937,74 @@ function printCard() {
 
     <!-- TAB 4: GRADES REGISTRY -->
     <div v-if="activeTab === 'grades'" class="space-y-4">
+
+      <!-- SPFL Elective Assignment Panel -->
+      <div class="bg-white rounded-xl border border-amber-200 shadow-sm overflow-hidden">
+        <button
+          @click="spflPanel = !spflPanel"
+          class="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 transition-colors"
+        >
+          <span>🇰🇷 Assign SPFL (Korean) Elective to Students</span>
+          <span class="text-xs font-normal text-amber-600">{{ spflPanel ? '▲ Hide' : '▼ Show' }}</span>
+        </button>
+        <div v-if="spflPanel" class="p-4 space-y-3">
+          <div class="flex flex-wrap gap-3 items-end">
+            <div class="flex-1 min-w-[180px]">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Section</label>
+              <select v-model="spflSection" class="w-full p-2 border rounded-md text-sm">
+                <option value="" disabled>— Pick a section —</option>
+                <option v-for="sec in uniqueSections" :key="sec" :value="sec">{{ sec }}</option>
+              </select>
+            </div>
+            <div class="flex-1 min-w-[220px]">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Korean Teacher Email</label>
+              <input v-model="spflTeacherEmail" placeholder="teacher@deped.gov.ph" class="w-full p-2 border rounded-md text-sm" />
+            </div>
+          </div>
+
+          <div v-if="spflSectionStudents.length" class="border rounded-lg overflow-hidden">
+            <div class="bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600 flex justify-between">
+              <span>Students in {{ spflSection }}</span>
+              <span class="text-slate-400">Check students taking SPFL</span>
+            </div>
+            <div class="max-h-64 overflow-y-auto divide-y">
+              <label
+                v-for="stu in spflSectionStudents"
+                :key="stu.lrn"
+                class="flex items-center gap-3 px-3 py-2 hover:bg-slate-50 cursor-pointer text-sm"
+                :class="spflEnrolledLrns.has(String(stu.lrn).trim()) ? 'bg-green-50' : ''"
+              >
+                <input
+                  type="checkbox"
+                  :checked="spflEnrolledLrns.has(String(stu.lrn).trim()) || spflSelected.includes(String(stu.lrn).trim())"
+                  :disabled="spflEnrolledLrns.has(String(stu.lrn).trim())"
+                  @change="toggleSpflStudent(String(stu.lrn).trim())"
+                  class="accent-amber-500"
+                />
+                <span class="flex-1">{{ stu.name }}</span>
+                <span class="font-mono text-xs text-slate-400">{{ stu.lrn }}</span>
+                <span v-if="spflEnrolledLrns.has(String(stu.lrn).trim())" class="text-xs text-green-600 font-medium">✓ enrolled</span>
+              </label>
+            </div>
+          </div>
+          <p v-else-if="spflSection" class="text-sm text-slate-500">No students found in this section.</p>
+
+          <div class="flex justify-end gap-3 pt-1">
+            <button
+              @click="spflSelected = []"
+              class="px-3 py-1.5 text-sm border rounded-lg hover:bg-slate-50"
+            >Clear</button>
+            <button
+              @click="assignSpfl"
+              :disabled="!spflSection || !spflSelected.length || spflAssigning"
+              class="px-4 py-1.5 text-sm bg-amber-500 text-white rounded-lg hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {{ spflAssigning ? 'Assigning…' : `Assign SPFL to ${spflSelected.length} student(s)` }}
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 bg-white p-4 rounded-lg border">
         <div><label class="block text-xs font-semibold mb-1">Term</label><select v-model="selectedGradeTerm" class="w-full p-2 border rounded-md text-sm"><option v-for="t in terms" :key="t" :value="t">{{ t }}</option></select></div>
         <div><label class="block text-xs font-semibold mb-1">Section</label><select v-model="selectedGradeSection" class="w-full p-2 border rounded-md text-sm"><option value="ALL">All Sections</option><option v-for="sec in uniqueSections" :key="sec" :value="sec">{{ sec }}</option></select></div>
@@ -904,6 +1021,7 @@ function printCard() {
               <th class="p-3">Term</th>
               <th class="p-3 text-center">Grade</th>
               <th class="p-3">Submitted By</th>
+              <th class="p-3">S.Y.</th>
               <th class="p-3 text-right">Action</th>
             </tr>
           </thead>
@@ -911,7 +1029,12 @@ function printCard() {
             <!-- Add Row -->
             <tr class="bg-blue-50/50">
               <td class="p-2"><input v-model="newGrade.lrn" placeholder="LRN" class="w-full p-1 border rounded text-xs" /></td>
-              <td class="p-2"><input v-model="newGrade.subject" placeholder="Subject" class="w-full p-1 border rounded text-xs" /></td>
+              <td class="p-2">
+                <select v-model="newGrade.subject" class="w-full p-1 border rounded text-xs">
+                  <option value="" disabled>— Subject —</option>
+                  <option v-for="sub in subjectsList" :key="sub" :value="sub">{{ sub }}</option>
+                </select>
+              </td>
               <td class="p-2"><input v-model="newGrade.section" placeholder="Section" class="w-full p-1 border rounded text-xs" /></td>
               <td class="p-2">
                 <select v-model="newGrade.term" class="w-full p-1 border rounded text-xs">
@@ -920,6 +1043,7 @@ function printCard() {
               </td>
               <td class="p-2"><input v-model="newGrade.grade" type="number" placeholder="0" class="w-full p-1 border rounded text-xs text-center" /></td>
               <td class="p-2"><input v-model="newGrade.teacher_email" placeholder="Email" class="w-full p-1 border rounded text-xs" /></td>
+              <td class="p-2"><input v-model="newGrade.school_year" placeholder="2026-2027" class="w-full p-1 border rounded text-xs" /></td>
               <td class="p-2 text-right"><button @click="addGrade" class="bg-blue-600 text-white px-3 py-1 rounded text-xs hover:bg-blue-700">Add</button></td>
             </tr>
             <!-- Data -->
@@ -930,6 +1054,7 @@ function printCard() {
               <td class="p-3 text-xs capitalize">{{ g.term }}</td>
               <td class="p-3 text-center font-bold">{{ g.grade }}</td>
               <td class="p-3 text-xs font-mono">{{ g.teacher_email }}</td>
+              <td class="p-3 text-xs">{{ g.school_year }}</td>
               <td class="p-3 text-right">
                 <button @click="deleteRecord('grades', g.id, fetchGrades)" class="text-red-600 text-xs hover:underline">Delete</button>
               </td>
@@ -1376,8 +1501,8 @@ function printCard() {
                           <td style="border:1px solid #000;padding:2px;text-align:center;font-weight:bold;">{{ subjectAvg(printingStudent.lrn, subj.key) || '' }}</td>
                           <td style="border:1px solid #000;padding:2px;text-align:center;font-size:7pt;">{{ gradeRemarks(subjectAvg(printingStudent.lrn, subj.key)) }}</td>
                         </tr>
-                        <!-- Normal subject row -->
-                        <tr v-else>
+                        <!-- Normal subject row (hide elective rows if student has no grades for it) -->
+                        <tr v-else-if="!subj.elective || hasElective(printingStudent.lrn, subj.key)">
                           <td style="border:1px solid #000;padding:2px 3px;">{{ subj.label }}</td>
                           <td style="border:1px solid #000;padding:2px;text-align:center;">{{ gradeVal(printingStudent.lrn, subj.key, 'term 1') || '' }}</td>
                           <td style="border:1px solid #000;padding:2px;text-align:center;">{{ gradeVal(printingStudent.lrn, subj.key, 'term 2') || '' }}</td>

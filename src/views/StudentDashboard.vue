@@ -137,8 +137,8 @@ const termCardSubjects = computed(() => {
 
 function subjectAverage(subject) {
   const termMap = gradesMatrix.value[subject] || {}
-  const vals = [1, 2, 3].map(t => termMap[t]).filter(v => v !== undefined && v !== null && v !== '')
-  if (!vals.length) return '—'
+  const vals = [1, 2, 3].map(t => termMap[t])
+  if (vals.some(v => v === undefined || v === null || v === '')) return '—'
   return (vals.reduce((a, b) => a + Number(b), 0) / vals.length).toFixed(2)
 }
 

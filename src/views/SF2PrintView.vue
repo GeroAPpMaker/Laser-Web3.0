@@ -286,7 +286,7 @@ function triggerPrint() { window.print() }
     <table class="sf2-header-table">
       <tr>
         <td class="sf2-logo-cell">
-          <div class="sf2-logo-box">DepEd<br>Logo</div>
+          <img src="/images/leftlogo.png" alt="DepEd Logo" class="sf2-logo-img" />
         </td>
         <td class="sf2-header-center">
           <div class="sf2-republic">Republic of the Philippines</div>
@@ -297,7 +297,7 @@ function triggerPrint() { window.print() }
           <div class="sf2-form-subtitle">Daily Attendance Report of Learners</div>
         </td>
         <td class="sf2-logo-cell">
-          <div class="sf2-logo-box">School<br>Logo</div>
+          <img src="/images/rightlogo.png" alt="School Logo" class="sf2-logo-img" />
         </td>
       </tr>
     </table>
@@ -670,16 +670,11 @@ function triggerPrint() { window.print() }
   text-align: center;
   vertical-align: middle;
 }
-.sf2-logo-box {
+.sf2-logo-img {
   width: 18mm;
   height: 18mm;
-  border: 1px solid #000;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 7pt;
-  text-align: center;
-  color: #666;
+  object-fit: contain;
+  display: block;
 }
 .sf2-header-center { text-align: center; vertical-align: middle; }
 .sf2-republic   { font-size: 7pt; }

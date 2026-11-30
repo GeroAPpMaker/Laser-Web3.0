@@ -7,15 +7,13 @@
       <div class="mb-10 mt-2 grid gap-10 lg:grid-cols-2">
         <div class="lg:pr-10">
           <div class="mb-4 flex items-center gap-3">
-            <div class="inline-block rounded-full bg-white p-2">
-              <img
-                src="/images/Optimized-LR_favicon.jpg"
-                width="40"
-                height="40"
-                class="h-10 w-10 rounded-full bg-white object-cover"
-                alt="Logo"
-              />
-            </div>
+            <img
+              src="/images/Optimized-LR_favicon.jpg"
+              width="48"
+              height="48"
+              class="h-12 w-12 rounded-full border-2 border-white/30 object-cover shadow-md"
+              alt="LPENHS Logo"
+            />
             <h4 class="mb-0 text-xl font-bold text-white">LASER-web</h4>
           </div>
           <p class="mb-4 text-sm leading-relaxed text-slate-200">
@@ -119,9 +117,38 @@
       </div>
 
       <hr class="mb-4 border-white/20" />
-      <div class="flex flex-col items-center justify-between text-sm text-slate-200 md:flex-row">
-        <p class="mb-2 md:mb-0">© 2026 LPENHS-EastLink Creators. All rights reserved.</p>
-        <p class="mb-0">Designed for LPENHS</p>
+      <div class="flex flex-col items-center justify-between gap-3 text-sm text-slate-200 md:flex-row">
+        <!-- appgero logo + copyright -->
+        <a
+          href="https://appgero.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="flex items-center gap-2 text-slate-200 no-underline hover:text-white"
+          aria-label="appgero.com"
+        >
+          <!-- AG lettermark SVG matching the appgero brand -->
+          <svg width="32" height="32" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+              <linearGradient id="ag-pink" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#f472b6"/>
+                <stop offset="100%" stop-color="#db2777"/>
+              </linearGradient>
+              <linearGradient id="ag-blue" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#60a5fa"/>
+                <stop offset="100%" stop-color="#2563eb"/>
+              </linearGradient>
+            </defs>
+            <!-- A letterform -->
+            <path d="M10 95 L38 20 L50 20 L65 60 L52 60 L44 38 L22 95 Z" fill="url(#ag-pink)"/>
+            <path d="M34 72 L56 72 L52 60 L38 60 Z" fill="url(#ag-pink)" opacity="0.8"/>
+            <!-- G letterform -->
+            <path d="M62 57 C62 36 76 20 95 20 C104 20 111 24 115 30 L105 38 C102 34 99 32 95 32 C83 32 75 43 75 57 C75 71 83 82 95 82 C102 82 108 78 110 72 L96 72 L96 62 L122 62 L122 72 C118 86 108 95 95 95 C76 95 62 78 62 57 Z" fill="url(#ag-blue)"/>
+          </svg>
+          <span class="font-semibold">
+            <span style="color:#f472b6">app</span><span style="color:#60a5fa">gero</span><span class="text-slate-300 font-normal">.com</span>
+          </span>
+        </a>
+        <p class="mb-0 text-center">© 2026 appgero.com. All rights reserved.</p>
       </div>
     </div>
   </footer>

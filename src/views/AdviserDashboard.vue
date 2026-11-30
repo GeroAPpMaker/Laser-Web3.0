@@ -1,6 +1,9 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { supabase } from '../supabase.js'
+
+const router = useRouter()
 
 const loading = ref(true)
 const errorMessage = ref('')
@@ -180,6 +183,7 @@ async function applySuggestion(text) {
 const MONTHS = ['JUN','JUL','AUG','SEP','OCT','NOV','DEC','JAN','FEB','MAR','APR']
 const schoolYear = ref('2026-2027')
 // classDays[month] = total school days entered by adviser
+const sf2Month  = ref('JUN')
 const classDays = ref({})
 // attendanceMap[lrn][month] = days present
 const attendanceMap = ref({})
@@ -755,6 +759,17 @@ function printCard() {
         </select>
         <span class="text-xs text-slate-500">Changes are saved automatically on blur.</span>
         <span v-if="attendanceError" class="text-xs text-red-600 font-medium">{{ attendanceError }}</span>
+
+        <!-- SF2 print selector -->
+        <label class="text-sm font-bold text-slate-700 ml-4">Print SF2 for month:</label>
+        <select v-model="sf2Month" class="p-2 border rounded text-sm">
+          <option v-for="m in ['JUN','JUL','AUG','SEP','OCT','NOV','DEC','JAN','FEB','MAR','APR']" :key="m" :value="m">{{ m }}</option>
+        </select>
+        <button
+          @click="router.push({ name: 'sf2-print', query: { section: mySection, month: sf2Month, school_year: schoolYear } })"
+          class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition">
+          🖨 Print SF2
+        </button>
       </div>
 
       <!-- Attendance Grid -->

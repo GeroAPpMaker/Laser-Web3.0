@@ -8,6 +8,7 @@ import {
   assignProfileRole,
   dashboardRouteForRole,
   fetchProfileRole,
+  isEmailRegisteredAsParent,
 } from '../utils/auth'
 import { domainErrorForRole, resolveLoginRole } from '../utils/roleEmail'
 
@@ -16,6 +17,7 @@ const router = useRouter()
 const roles = [
   { value: 'teacher', label: 'Teacher' },
   { value: 'student', label: 'Student' },
+  { value: 'parent', label: 'Parent' },
 ]
 
 const showAdminLogin = ref(false)
@@ -79,6 +81,23 @@ async function finishPendingLogin(session) {
     await rejectLogin(domainErrorForRole(pendingRole, email || ''))
     loginHandled = false
     return
+  }
+
+  // For parents: any email domain is allowed, but the email must exist in the
+  // parents table (pre-registered by an admin).
+  if (assignedRole === 'parent') {
+    try {
+      const registered = await isEmailRegisteredAsParent(email)
+      if (!registered) {
+        await rejectLogin(domainErrorForRole('parent', email || ''))
+        loginHandled = false
+        return
+      }
+    } catch {
+      await rejectLogin('Could not verify parent registration. Try again.')
+      loginHandled = false
+      return
+    }
   }
 
   clearPendingLogin()
@@ -253,7 +272,9 @@ onUnmounted(() => {
           <p class="mt-2 text-xs text-slate-500">
             Google accounts ending in @deped.gov.ph are signed in as teachers
             automatically. Students normally need an @depedlaspinas.ph email.
-            Use Student test login if you do not have that domain.
+            Parents may use any Google account — your email must be pre-registered
+            by the school admin. Use Student test login if you are a student
+            without the DepEd domain.
           </p>
 
           <p

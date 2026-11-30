@@ -1,5 +1,8 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
+import AnnouncementUrgentBanner from '../components/AnnouncementUrgentBanner.vue'
+import AnnouncementsSection from '../components/AnnouncementsSection.vue'
+import LearnMoreModal from '../components/LearnMoreModal.vue'
 
 const slides = [
   { src: '/images/Portal1.jpg', alt: 'Portal Preview 1' },
@@ -11,6 +14,8 @@ const slides = [
 const activeSlide = ref(0)
 const showGuide = ref(false)
 const showDisclaimer = ref(false)
+const showLearnMore = ref(false)
+const learnMoreBtn = ref(null)
 let timer
 
 function nextSlide() {
@@ -32,6 +37,9 @@ onUnmounted(() => {
 
 <template>
   <div class="flex flex-1 flex-col">
+    <!-- Urgent announcements banner (renders nothing if no active urgent banners) -->
+    <AnnouncementUrgentBanner />
+
     <main class="mx-auto w-full max-w-6xl flex-grow px-4 py-16 md:py-24">
       <div class="grid items-center gap-12 lg:grid-cols-2">
         <section class="text-center lg:pr-8 lg:text-left">
@@ -58,12 +66,14 @@ onUnmounted(() => {
             >
               Get Started Guide
             </button>
-            <a
-              href="LPENHS.html"
+            <button
+              ref="learnMoreBtn"
+              type="button"
               class="rounded-full border-0 bg-white px-8 py-3 text-lg font-semibold text-slate-800 shadow-sm transition hover:-translate-y-0.5 hover:text-school-primary dark:bg-slate-800 dark:text-slate-100"
+              @click="showLearnMore = true"
             >
               Learn More
-            </a>
+            </button>
           </div>
         </section>
 
@@ -110,6 +120,17 @@ onUnmounted(() => {
         </section>
       </div>
     </main>
+
+    <!-- Latest announcements section (errors are isolated — hero is unaffected) -->
+    <AnnouncementsSection />
+
+    <!-- Learn More modal -->
+    <LearnMoreModal
+      :visible="showLearnMore"
+      :return-focus-to="learnMoreBtn"
+      @close="showLearnMore = false"
+      @open-guide="showLearnMore = false; showGuide = true"
+    />
 
     <div
       v-if="showGuide"

@@ -774,3 +774,262 @@ create policy "Advisers can delete their section term_comments"
     where adviser_sections.teacher_email = (auth.jwt() ->> 'email')
       and adviser_sections.section = term_comments.section
   ));
+
+-- ============================================================
+-- Parents feature migration
+-- Run this in the Supabase SQL editor.
+-- ============================================================
+
+-- 1. Extend the role check on profiles to include 'parent'
+alter table public.profiles
+  drop constraint if exists profiles_role_check;
+
+alter table public.profiles
+  add constraint profiles_role_check
+  check (role in ('admin', 'teacher', 'student', 'parent'));
+
+-- 2. Create the parents table: maps a parent email to one or more student LRNs
+create table if not exists public.parents (
+  id           uuid primary key default gen_random_uuid(),
+  parent_email text not null,
+  lrn          text not null,
+  unique (parent_email, lrn)
+);
+
+alter table public.parents enable row level security;
+
+-- Admins have full access to parents
+create policy "Admins have full access to parents"
+  on public.parents
+  for all
+  to authenticated
+  using (
+    exists (
+      select 1 from public.profiles
+      where profiles.id = auth.uid()
+        and profiles.role = 'admin'
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.profiles
+      where profiles.id = auth.uid()
+        and profiles.role = 'admin'
+    )
+  );
+
+-- Parents can read only their own rows (matched by email)
+create policy "Parents can read their own rows"
+  on public.parents
+  for select
+  to authenticated
+  using (parent_email = (auth.jwt() ->> 'email'));
+
+
+-- ============================================================
+-- attendance_daily: per-learner, per-day attendance for SF2
+-- Run this migration in the Supabase SQL editor.
+-- ============================================================
+
+-- status codes:
+--   'P' = Present (default / blank cell on SF2)
+--   'A' = Absent  (marked x on SF2)
+--   'T' = Tardy / Late (upper-half shaded on SF2)
+--   'C' = Cutting Classes (lower-half shaded on SF2)
+
+create table if not exists public.attendance_daily (
+  id          serial primary key,
+  lrn         text not null,
+  section     text not null,
+  school_year text not null,
+  date        date not null,          -- the specific school day  YYYY-MM-DD
+  status      text not null default 'P'
+              check (status in ('P', 'A', 'T', 'C')),
+  unique(lrn, school_year, date)
+);
+
+alter table public.attendance_daily enable row level security;
+
+-- Admins have full access
+create policy "Admins have full access to attendance_daily"
+  on public.attendance_daily for all to authenticated
+  using (exists (
+    select 1 from public.profiles
+    where profiles.id = auth.uid() and profiles.role = 'admin'
+  ))
+  with check (exists (
+    select 1 from public.profiles
+    where profiles.id = auth.uid() and profiles.role = 'admin'
+  ));
+
+-- Advisers can select attendance_daily for their section
+create policy "Advisers can select their section attendance_daily"
+  on public.attendance_daily for select to authenticated
+  using (exists (
+    select 1 from public.adviser_sections
+    where adviser_sections.teacher_email = (auth.jwt() ->> 'email')
+      and adviser_sections.section = attendance_daily.section
+  ));
+
+-- Advisers can insert attendance_daily for their section
+create policy "Advisers can insert their section attendance_daily"
+  on public.attendance_daily for insert to authenticated
+  with check (exists (
+    select 1 from public.adviser_sections
+    where adviser_sections.teacher_email = (auth.jwt() ->> 'email')
+      and adviser_sections.section = attendance_daily.section
+  ));
+
+-- Advisers can update attendance_daily for their section
+create policy "Advisers can update their section attendance_daily"
+  on public.attendance_daily for update to authenticated
+  using (exists (
+    select 1 from public.adviser_sections
+    where adviser_sections.teacher_email = (auth.jwt() ->> 'email')
+      and adviser_sections.section = attendance_daily.section
+  ))
+  with check (exists (
+    select 1 from public.adviser_sections
+    where adviser_sections.teacher_email = (auth.jwt() ->> 'email')
+      and adviser_sections.section = attendance_daily.section
+  ));
+
+-- Advisers can delete attendance_daily for their section
+create policy "Advisers can delete their section attendance_daily"
+  on public.attendance_daily for delete to authenticated
+  using (exists (
+    select 1 from public.adviser_sections
+    where adviser_sections.teacher_email = (auth.jwt() ->> 'email')
+      and adviser_sections.section = attendance_daily.section
+  ));
+
+
+-- ===================================================================
+-- ===== ANNOUNCEMENTS MIGRATION (feature/announcements branch) ======
+-- ===================================================================
+-- See announcements_migration.sql for the full file with comments.
+-- Apply to LOCAL / STAGING only before deploying to production.
+-- ===================================================================
+
+-- 1. Extend profiles.role to include 'department_head'
+alter table public.profiles
+  drop constraint if exists profiles_role_check;
+
+alter table public.profiles
+  add constraint profiles_role_check
+  check (role in ('admin', 'teacher', 'student', 'parent', 'department_head'));
+
+-- 2. Helper function: get_my_role()
+create or replace function public.get_my_role()
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select role from public.profiles where id = auth.uid();
+$$;
+
+-- 3. Announcements table
+create table if not exists public.announcements (
+  id               uuid        primary key default gen_random_uuid(),
+  title            text        not null check (char_length(title) <= 150),
+  excerpt          text        check (char_length(excerpt) <= 300),
+  body             text,
+  category         text        not null
+                               check (category in ('General', 'Academic', 'Events', 'Advisory', 'Memo')),
+  audience         text        not null default 'Public'
+                               check (audience in ('Public', 'Students', 'Teachers', 'Parents')),
+  image_path       text,
+  attachment_path  text,
+  is_pinned        boolean     not null default false,
+  is_urgent        boolean     not null default false,
+  status           text        not null default 'draft'
+                               check (status in ('draft', 'pending', 'published')),
+  publish_at       timestamptz,
+  expires_at       timestamptz,
+  created_by       uuid        not null references auth.users (id),
+  approved_by      uuid        references auth.users (id),
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  deleted_at       timestamptz
+);
+
+-- 4. Indexes
+create index if not exists idx_announcements_status     on public.announcements (status);
+create index if not exists idx_announcements_category   on public.announcements (category);
+create index if not exists idx_announcements_publish_at on public.announcements (publish_at);
+create index if not exists idx_announcements_is_pinned  on public.announcements (is_pinned);
+create index if not exists idx_announcements_search
+  on public.announcements
+  using gin (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(excerpt, '')));
+
+-- 5. updated_at trigger
+create or replace function public.set_updated_at()
+returns trigger language plpgsql security definer set search_path = public
+as $$ begin new.updated_at = now(); return new; end; $$;
+
+create trigger trg_announcements_updated_at
+  before update on public.announcements
+  for each row execute function public.set_updated_at();
+
+-- 6. enforce_post_permissions trigger
+create or replace function public.enforce_post_permissions()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+declare my_role text;
+begin
+  my_role := public.get_my_role();
+  if my_role <> 'admin' then
+    if new.status = 'published' then new.status := 'pending'; end if;
+    new.is_pinned := false; new.is_urgent := false; new.approved_by := null;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger trg_announcements_enforce_permissions
+  before insert or update on public.announcements
+  for each row execute function public.enforce_post_permissions();
+
+-- 7. RLS
+alter table public.announcements enable row level security;
+
+create policy "announcements: anon select"
+  on public.announcements for select to anon
+  using (
+    status = 'published' and deleted_at is null
+    and (publish_at is null or publish_at <= now())
+    and (expires_at is null or expires_at > now())
+    and audience = 'Public'
+  );
+
+create policy "announcements: authenticated select"
+  on public.announcements for select to authenticated
+  using (
+    public.get_my_role() = 'admin'
+    or (
+      status = 'published' and deleted_at is null
+      and (publish_at is null or publish_at <= now())
+      and (expires_at is null or expires_at > now())
+      and (
+        audience = 'Public'
+        or (audience = 'Students'  and public.get_my_role() = 'student')
+        or (audience = 'Teachers'  and public.get_my_role() in ('teacher', 'department_head'))
+        or (audience = 'Parents'   and public.get_my_role() = 'parent')
+      )
+    )
+  );
+
+create policy "announcements: admin or dept_head insert"
+  on public.announcements for insert to authenticated
+  with check (public.get_my_role() in ('admin', 'department_head'));
+
+create policy "announcements: admin or dept_head update"
+  on public.announcements for update to authenticated
+  using (public.get_my_role() in ('admin', 'department_head') and deleted_at is null)
+  with check (public.get_my_role() in ('admin', 'department_head'));
+
+create policy "announcements: admin delete"
+  on public.announcements for delete to authenticated
+  using (public.get_my_role() = 'admin');

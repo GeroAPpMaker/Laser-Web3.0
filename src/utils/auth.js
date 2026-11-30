@@ -8,6 +8,7 @@ export const DASHBOARD_BY_ROLE = {
   admin: { name: 'admin-dashboard' },
   teacher: { name: 'teacher-dashboard' },
   student: { name: 'student-dashboard' },
+  parent: { name: 'parent-dashboard' },
 }
 
 export async function fetchProfileRole(userId) {
@@ -35,9 +36,26 @@ export async function fetchCurrentProfile() {
     .maybeSingle()
 
   if (error) throw error
-  
+
   // Attach the auth email to the profile data so the dashboard can access it
   return { ...data, email: user.email }
+}
+
+/**
+ * Check whether the given email is registered in the parents table.
+ * Returns true if at least one row exists for that email.
+ */
+export async function isEmailRegisteredAsParent(email) {
+  if (!email) return false
+  const { data, error } = await supabase
+    .from('parents')
+    .select('id')
+    .eq('parent_email', email.trim().toLowerCase())
+    .limit(1)
+    .maybeSingle()
+
+  if (error) throw error
+  return data !== null
 }
 
 export function dashboardRouteForRole(role) {

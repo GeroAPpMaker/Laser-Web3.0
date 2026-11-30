@@ -1,8 +1,9 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { supabase } from '../supabase.js'
+import AdminAnnouncementsView from './AdminAnnouncementsView.vue'
 
-// Tab navigation state ('teachers' | 'advisers' | 'students' | 'grades' | 'summary' | 'materials')
+// Tab navigation state ('teachers' | 'advisers' | 'students' | 'grades' | 'summary' | 'materials' | 'announcements')
 const activeTab = ref('teachers')
 const loading = ref(false)
 const errorMessage = ref('')
@@ -662,6 +663,10 @@ function printCard() {
         <span>Learning Materials</span>
         <span class="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full text-xs font-mono">{{ activeMaterials.length }}</span>
       </button>
+
+      <button @click="activeTab = 'announcements'" :class="activeTab === 'announcements' ? 'border-school-primary text-school-primary font-semibold' : 'border-transparent text-slate-500 hover:text-slate-700'" class="py-3 px-1 border-b-2 text-sm transition-colors flex items-center gap-2 whitespace-nowrap">
+        <span>Announcements</span>
+      </button>
     </div>
 
     <!-- TAB 1: TEACHERS & ASSIGNMENTS -->
@@ -1084,6 +1089,11 @@ function printCard() {
           </tbody>
         </table>
       </div>
+    </div>
+
+    <!-- TAB: ANNOUNCEMENTS -->
+    <div v-if="activeTab === 'announcements'" class="-mx-4 sm:-mx-6">
+      <AdminAnnouncementsView />
     </div>
 
     <!-- ── EDIT TEACHER MODAL ─────────────────────────────────────────────── -->

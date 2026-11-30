@@ -60,6 +60,12 @@ const router = createRouter({
       meta: { requiresAuth: true, role: 'student' },
     },
     {
+      path: '/parent',
+      name: 'parent-dashboard',
+      component: () => import('../views/ParentDashboard.vue'),
+      meta: { requiresAuth: true, role: 'parent' },
+    },
+    {
       path: '/department/:subject',
       name: 'department',
       component: () => import('../views/Department.vue'),
@@ -72,9 +78,31 @@ const router = createRouter({
       meta: { requiresAuth: true, role: 'teacher' },
     },
     {
+      path: '/sf2-print',
+      name: 'sf2-print',
+      component: () => import('../views/SF2PrintView.vue'),
+      meta: { requiresAuth: true, role: 'teacher' },
+    },
+    {
       path: '/office/:name',
       name: 'office',
       component: () => import('../views/Office.vue'),
+    },
+    {
+      path: '/announcements',
+      name: 'announcements',
+      component: () => import('../views/AnnouncementsView.vue'),
+    },
+    {
+      path: '/announcements/:id',
+      name: 'announcement-detail',
+      component: () => import('../views/AnnouncementDetail.vue'),
+    },
+    {
+      path: '/admin/announcements',
+      name: 'admin-announcements',
+      component: () => import('../views/AdminAnnouncementsView.vue'),
+      meta: { requiresAuth: true, role: 'admin' },
     },
   ],
 })
@@ -105,6 +133,10 @@ router.beforeEach(async (to) => {
     if (to.meta.role && to.meta.role !== role) {
       // Allow users with 'admin' or 'teacher' role to access adviser dashboard
       if (to.name === 'adviser-dashboard' && (role === 'teacher' || role === 'admin')) {
+        return true
+      }
+      // Allow department_head to access the admin announcements management page
+      if (to.name === 'admin-announcements' && role === 'department_head') {
         return true
       }
       return home

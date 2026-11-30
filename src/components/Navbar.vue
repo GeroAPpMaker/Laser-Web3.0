@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useSiteTheme } from '../composables/useSiteTheme'
 import { supabase } from '../supabase'
 import { signOutUser } from '../utils/auth'
+import AnnouncementBell from './AnnouncementBell.vue'
 
 const { isDark, toggleTheme } = useSiteTheme()
 const router = useRouter()
@@ -110,10 +111,10 @@ async function signOut() {
           height="55"
         />
         <img
-          class="hidden h-auto w-40 sm:block"
+          class="hidden h-auto w-36 rounded-lg object-contain sm:block"
           src="/images/LR_logo-removebg-preview.png"
           alt="LASER-web"
-          width="160"
+          width="144"
         />
       </RouterLink>
 
@@ -145,6 +146,17 @@ async function signOut() {
             </RouterLink>
           </li>
           
+          <!-- Announcements Link -->
+          <li class="relative">
+            <RouterLink
+              to="/announcements"
+              class="block rounded-md px-4 py-2 text-sm font-medium tracking-wide text-white hover:text-slate-200"
+              @click="closeMenu"
+            >
+              Announcements
+            </RouterLink>
+          </li>
+
           <!-- About Dropdown -->
           <li class="relative">
             <a
@@ -278,6 +290,7 @@ async function signOut() {
           </li>
 
           <li class="mt-3 flex items-center gap-3 lg:mt-0 lg:ml-3">
+            <AnnouncementBell />
             <button
               id="themeToggle"
               type="button"

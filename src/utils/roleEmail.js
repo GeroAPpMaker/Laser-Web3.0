@@ -31,8 +31,14 @@ export function resolveLoginRole(email, selectedRole) {
   if (assignedFromEmail) return assignedFromEmail
 
   if (!selectedRole) return null
+
+  const normalizedRole = selectedRole.trim().toLowerCase()
+
+  // Parent: any email domain is allowed — DB check happens after OAuth
+  if (normalizedRole === 'parent') return 'parent'
+
   if (!emailMatchesRole(email, selectedRole)) return null
-  return selectedRole.trim().toLowerCase()
+  return normalizedRole
 }
 
 export function emailMatchesRole(email, role) {
@@ -42,6 +48,9 @@ export function emailMatchesRole(email, role) {
   const normalizedRole = role.trim().toLowerCase()
 
   if (normalizedRole === 'admin') return false
+
+  // Parent: no domain restriction — only DB registration is checked later
+  if (normalizedRole === 'parent') return true
 
   const requiredDomain = ROLE_EMAIL_DOMAINS[normalizedRole]
   if (!requiredDomain) return false
@@ -53,6 +62,11 @@ export function emailMatchesRole(email, role) {
 
 export function domainErrorForRole(role, email) {
   const normalizedRole = role?.trim().toLowerCase()
+
+  if (normalizedRole === 'parent') {
+    return `The email "${email}" is not registered as a parent in the system. Contact the school admin.`
+  }
+
   const domain = ROLE_EMAIL_DOMAINS[normalizedRole]
 
   if (!domain) return 'This account cannot be used with the selected role.'

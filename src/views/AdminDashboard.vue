@@ -115,9 +115,9 @@ async function assignSpfl() {
 // Distinct options for filter dropdowns
 const uniqueSections = computed(() => {
   const allSec = [
-    ...students.value.map(s => s.section),
-    ...assignments.value.map(a => a.section),
-    ...adviserSections.value.map(a => a.section)
+    ...students.value.map(s => s.section?.trim()),
+    ...assignments.value.map(a => a.section?.trim()),
+    ...adviserSections.value.map(a => a.section?.trim())
   ]
   return [...new Set(allSec)].filter(Boolean).sort()
 })
@@ -130,6 +130,8 @@ const uniqueSubjects = computed(() => {
 watch(uniqueSections, (secs) => {
   if (secs.length > 0 && !selectedSummarySection.value) {
     selectedSummarySection.value = secs[0]
+    // If the summary tab is already active when data first loads, trigger a fetch
+    if (activeTab.value === 'summary') fetchSummaryGrades()
   }
 }, { immediate: true })
 
@@ -219,10 +221,12 @@ const teacherOverview = computed(() => {
     const subjectAssignments = assignments.value.filter(a => a.teacher_email === teacher.email)
 
     // Group assignments by section → { [section]: [{ id, subject }] }
+    // Normalise section key to avoid duplicates from trailing spaces / casing differences
     const bySection = {}
     subjectAssignments.forEach(a => {
-      if (!bySection[a.section]) bySection[a.section] = []
-      bySection[a.section].push(a)
+      const key = a.section?.trim() || a.section
+      if (!bySection[key]) bySection[key] = []
+      bySection[key].push(a)
     })
 
     return {
@@ -245,10 +249,19 @@ const filteredStudents = computed(() => {
 const formattedSummaryStudents = computed(() => {
   if (!selectedSummarySection.value) return []
 
-  const sectionStudents = students.value.filter(s => s.section === selectedSummarySection.value)
+  // Deduplicate by LRN — keep the first occurrence of each student
+  const seen = new Set()
+  const sectionStudents = students.value
+    .filter(s => s.section === selectedSummarySection.value)
+    .filter(s => {
+      const key = String(s.lrn).trim()
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
 
   return sectionStudents.map(student => {
-    const studentGrades = matrixGrades.value.filter(g => g.lrn === student.lrn)
+    const studentGrades = matrixGrades.value.filter(g => String(g.lrn).trim() === String(student.lrn).trim())
 
     const row = { id: student.id, lrn: student.lrn, name: student.name }
     let grandTotal = 0
@@ -265,8 +278,27 @@ const formattedSummaryStudents = computed(() => {
       })
       const subAvg = subCount > 0 ? (subTotal / subCount).toFixed(2) : ''
       row[`${subject}_avg`] = subAvg
-      if (subAvg !== '') { grandTotal += Number(subAvg); grandCount++ }
+      // MA and PEH are combined into MAPEH — exclude them from the grand total individually
+      if (subAvg !== '' && subject !== 'MA' && subject !== 'PEH') {
+        grandTotal += Number(subAvg); grandCount++
+      }
     })
+
+    // MAPEH = (MA_avg + PEH_avg) / 2, rounded to whole number
+    const maAvg  = row['MA_avg']  !== '' ? Number(row['MA_avg'])  : null
+    const pehAvg = row['PEH_avg'] !== '' ? Number(row['PEH_avg']) : null
+    if (maAvg !== null && pehAvg !== null) {
+      row['MAPEH'] = Math.round((maAvg + pehAvg) / 2)
+      grandTotal += row['MAPEH']; grandCount++
+    } else if (maAvg !== null) {
+      row['MAPEH'] = Math.round(maAvg)
+      grandTotal += row['MAPEH']; grandCount++
+    } else if (pehAvg !== null) {
+      row['MAPEH'] = Math.round(pehAvg)
+      grandTotal += row['MAPEH']; grandCount++
+    } else {
+      row['MAPEH'] = ''
+    }
 
     row.finalAverage = grandCount > 0 ? (grandTotal / grandCount).toFixed(2) : 'N/A'
     return row
@@ -1086,9 +1118,11 @@ function printCard() {
             <!-- Subject group header row -->
             <tr class="bg-slate-100 text-slate-600 border-b border-slate-200">
               <th class="p-3 sticky left-0 bg-slate-100 border-r border-slate-200 z-10 w-52" rowspan="2">Student</th>
-              <th v-for="subject in subjectsList" :key="subject" class="p-2 text-center font-semibold border-l border-slate-200" colspan="4">
-                {{ subject }}
-              </th>
+              <template v-for="subject in subjectsList" :key="subject">
+                <th class="p-2 text-center font-semibold border-l border-slate-200" colspan="4">{{ subject }}</th>
+                <!-- MAPEH combined column appears right after PEH -->
+                <th v-if="subject === 'PEH'" class="p-2 text-center font-semibold border-l-2 border-orange-200 bg-orange-50 text-orange-700" rowspan="2">MAPEH</th>
+              </template>
               <th class="p-3 text-center border-l-2 border-slate-300 bg-emerald-50 text-emerald-700 font-bold" rowspan="2">Final Avg</th>
             </tr>
             <!-- T1 / T2 / T3 / Avg sub-header row -->
@@ -1112,11 +1146,13 @@ function printCard() {
                 <td class="p-2 text-center text-slate-700">{{ s[`${subject}_t2`] || '-' }}</td>
                 <td class="p-2 text-center text-slate-700">{{ s[`${subject}_t3`] || '-' }}</td>
                 <td class="p-2 text-center font-semibold text-blue-700 bg-blue-50/40">{{ s[`${subject}_avg`] || '-' }}</td>
+                <!-- MAPEH combined cell after PEH -->
+                <td v-if="subject === 'PEH'" class="p-2 text-center font-bold text-orange-700 bg-orange-50/60 border-l-2 border-orange-200">{{ s.MAPEH || '-' }}</td>
               </template>
               <td class="p-3 text-center font-bold text-emerald-600 border-l-2 border-slate-200 bg-emerald-50/20">{{ s.finalAverage }}</td>
             </tr>
             <tr v-if="formattedSummaryStudents.length === 0">
-              <td :colspan="subjectsList.length * 4 + 2" class="p-8 text-center text-slate-500">
+              <td :colspan="subjectsList.length * 4 + 3" class="p-8 text-center text-slate-500">
                 No students or grades recorded for section <span class="font-bold">{{ selectedSummarySection }}</span>.
               </td>
             </tr>

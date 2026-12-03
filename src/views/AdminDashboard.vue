@@ -565,8 +565,8 @@ function subjectAvg(lrn, subject) {
     if (!vals.length) return ''
     return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
   }
-  const vals = ['term 1','term 2','term 3'].map(t => Number(gradeVal(lrn, subject, t)))
-  if (vals.some(v => !(v > 0))) return ''
+  const vals = ['term 1','term 2','term 3'].map(t => Number(gradeVal(lrn, subject, t))).filter(v => v > 0)
+  if (!vals.length) return ''
   return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
 }
 

@@ -517,6 +517,14 @@ function hasElective(lrn, key) {
   return printCardGrades.value.some(r => String(r.lrn).trim() === String(lrn).trim() && r.subject === key)
 }
 
+function mapehTermAvg(lrn, term) {
+  const ma  = Number(gradeVal(lrn, 'MA',  term))
+  const peh = Number(gradeVal(lrn, 'PEH', term))
+  const vals = [ma, peh].filter(v => v > 0)
+  if (!vals.length) return ''
+  return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
+}
+
 function subjectAvg(lrn, subject) {
   if (subject === 'MAPEH') {
     const maAvg = subjectAvg(lrn, 'MA')
@@ -525,8 +533,8 @@ function subjectAvg(lrn, subject) {
     if (!vals.length) return ''
     return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
   }
-  const vals = ['term 1','term 2','term 3'].map(t => Number(gradeVal(lrn, subject, t))).filter(v => v > 0)
-  if (!vals.length) return ''
+  const vals = ['term 1','term 2','term 3'].map(t => Number(gradeVal(lrn, subject, t)))
+  if (vals.some(v => !(v > 0))) return ''
   return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
 }
 
@@ -1345,9 +1353,9 @@ function printCard() {
                     <template v-for="subj in SUBJECTS_SF9" :key="subj.key">
                       <tr v-if="subj.composite" style="background:#f0f4ff;">
                         <td style="border:1px solid #000;padding:2px 3px;font-weight:bold;">{{ subj.label }}</td>
-                        <td style="border:1px solid #000;padding:2px;text-align:center;background:#e8ecf8;"></td>
-                        <td style="border:1px solid #000;padding:2px;text-align:center;background:#e8ecf8;"></td>
-                        <td style="border:1px solid #000;padding:2px;text-align:center;background:#e8ecf8;"></td>
+                        <td style="border:1px solid #000;padding:2px;text-align:center;font-weight:bold;">{{ mapehTermAvg(printingStudent.lrn, 'term 1') }}</td>
+                        <td style="border:1px solid #000;padding:2px;text-align:center;font-weight:bold;">{{ mapehTermAvg(printingStudent.lrn, 'term 2') }}</td>
+                        <td style="border:1px solid #000;padding:2px;text-align:center;font-weight:bold;">{{ mapehTermAvg(printingStudent.lrn, 'term 3') }}</td>
                         <td style="border:1px solid #000;padding:2px;text-align:center;font-weight:bold;">{{ subjectAvg(printingStudent.lrn, subj.key) || '' }}</td>
                         <td style="border:1px solid #000;padding:2px;text-align:center;font-size:7pt;">{{ gradeRemarks(subjectAvg(printingStudent.lrn, subj.key)) }}</td>
                       </tr>

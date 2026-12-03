@@ -389,6 +389,188 @@ watch([selectedSummarySection, activeTab], () => {
   if (activeTab.value === 'summary') fetchSummaryGrades()
 })
 
+// ── Rankings Tab ──────────────────────────────────────────────────────────────
+const rankingsGradeLevel = ref('ALL')  // 'ALL' | '7' | '8' | ...
+const rankingsSection    = ref('ALL')
+const rankingsTerm       = ref('ALL')   // 'ALL' | 'term 1' | 'term 2' | 'term 3'
+const allGrades          = ref([])
+const rankingsLoading    = ref(false)
+
+const uniqueGradeLevels = computed(() => {
+  const levels = students.value.map(s => s.grade_level).filter(Boolean)
+  return [...new Set(levels)].sort((a, b) => Number(a) - Number(b))
+})
+
+// Reset section when grade level changes
+watch(rankingsGradeLevel, () => { rankingsSection.value = 'ALL' })
+
+async function fetchAllGrades() {
+  rankingsLoading.value = true
+  const { data, error } = await supabase.from('grades').select('*')
+  rankingsLoading.value = false
+  if (error) { errorMessage.value = `Failed to fetch grades: ${error.message}`; return }
+  allGrades.value = data || []
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'rankings' && !allGrades.value.length) fetchAllGrades()
+})
+
+// Build a per-student grade row from allGrades, restricted to a specific term (or all terms)
+function buildStudentRow(student, term) {
+  const lrn = String(student.lrn).trim()
+  const sg   = allGrades.value.filter(g => String(g.lrn).trim() === lrn)
+
+  const getGrade = (subject, t) => {
+    const r = sg.find(g => g.subject === subject && String(g.term).toLowerCase().trim() === t)
+    return r && r.grade !== null && r.grade !== '' ? Number(r.grade) : null
+  }
+
+  const CORE = ['Filipino','English','Mathematics','Science','AP','ValuesEd','TLE']
+  const row  = { lrn: student.lrn, name: student.name, section: student.section, grade_level: student.grade_level || '' }
+
+  let total = 0, count = 0
+
+  CORE.forEach(subj => {
+    const val = term === 'ALL'
+      ? (() => {
+          const vals = ['term 1','term 2','term 3'].map(t => getGrade(subj, t)).filter(v => v !== null)
+          return vals.length === 3 ? vals.reduce((a, b) => a + b, 0) / vals.length : null
+        })()
+      : getGrade(subj, term)
+    row[subj] = val !== null ? Number(val.toFixed(2)) : ''
+    if (val !== null) { total += val; count++ }
+  })
+
+  // MAPEH per-term or averaged
+  const maVal  = term === 'ALL'
+    ? (() => { const v = ['term 1','term 2','term 3'].map(t => getGrade('MA', t)).filter(v => v !== null); return v.length === 3 ? v.reduce((a,b)=>a+b,0)/v.length : null })()
+    : getGrade('MA', term)
+  const pehVal = term === 'ALL'
+    ? (() => { const v = ['term 1','term 2','term 3'].map(t => getGrade('PEH', t)).filter(v => v !== null); return v.length === 3 ? v.reduce((a,b)=>a+b,0)/v.length : null })()
+    : getGrade('PEH', term)
+
+  const mapehParts = [maVal, pehVal].filter(v => v !== null)
+  const mapeh      = mapehParts.length ? mapehParts.reduce((a,b)=>a+b,0)/mapehParts.length : null
+  row['MAPEH'] = mapeh !== null ? Number(mapeh.toFixed(2)) : ''
+  if (mapeh !== null) { total += mapeh; count++ }
+
+  // SPFL (elective) — include only if enrolled
+  const hasSpfl = allGrades.value.some(g => String(g.lrn).trim() === lrn && g.subject === 'SPFL')
+  if (hasSpfl) {
+    const spflVal = term === 'ALL'
+      ? (() => { const v = ['term 1','term 2','term 3'].map(t => getGrade('SPFL', t)).filter(v => v !== null); return v.length === 3 ? v.reduce((a,b)=>a+b,0)/v.length : null })()
+      : getGrade('SPFL', term)
+    row['SPFL'] = spflVal !== null ? Number(spflVal.toFixed(2)) : ''
+    if (spflVal !== null) { total += spflVal; count++ }
+  } else {
+    row['SPFL'] = ''
+  }
+
+  row.average = count > 0 ? Number((total / count).toFixed(2)) : null
+  return row
+}
+
+const rankedStudents = computed(() => {
+  const gradeLevel = rankingsGradeLevel.value
+  const section    = rankingsSection.value
+  const term       = rankingsTerm.value
+
+  // Deduplicate students by LRN, filter by grade level and section
+  const seen = new Set()
+  const pool = students.value.filter(s => {
+    const key = String(s.lrn).trim()
+    if (seen.has(key)) return false
+    seen.add(key)
+    const glMatch = gradeLevel === 'ALL' || String(s.grade_level) === String(gradeLevel)
+    const secMatch = section   === 'ALL' || s.section === section
+    return glMatch && secMatch
+  })
+
+  // Build rows and filter to those with an average
+  const rows = pool.map(s => buildStudentRow(s, term)).filter(r => r.average !== null)
+
+  // ── Whole Grade Level ranking (grade level set + all sections) ──────────────
+  if (gradeLevel !== 'ALL' && section === 'ALL') {
+    rows.sort((a, b) => b.average - a.average)
+    let rank = 1
+    rows.forEach((r, i) => {
+      if (i > 0 && r.average < rows[i - 1].average) rank = i + 1
+      r.rank = rank
+    })
+    return rows
+  }
+
+  // ── Single section ──────────────────────────────────────────────────────────
+  if (section !== 'ALL') {
+    rows.sort((a, b) => b.average - a.average)
+    let rank = 1
+    rows.forEach((r, i) => {
+      if (i > 0 && r.average < rows[i - 1].average) rank = i + 1
+      r.rank = rank
+    })
+    return rows
+  }
+
+  // ── All grade levels, all sections — rank within each section ───────────────
+  const bySection = {}
+  rows.forEach(r => {
+    if (!bySection[r.section]) bySection[r.section] = []
+    bySection[r.section].push(r)
+  })
+
+  const result = []
+  Object.keys(bySection).sort().forEach(sec => {
+    const secRows = bySection[sec]
+    secRows.sort((a, b) => b.average - a.average)
+    let rank = 1
+    secRows.forEach((r, i) => {
+      if (i > 0 && r.average < secRows[i - 1].average) rank = i + 1
+      r.rank = rank
+    })
+    result.push(...secRows)
+  })
+
+  return result
+})
+
+function downloadRankingsCSV() {
+  const term       = rankingsTerm.value
+  const section    = rankingsSection.value
+  const gradeLevel = rankingsGradeLevel.value
+  const termLabel  = term === 'ALL' ? 'Final Average' : term.replace('term ', 'Term ')
+  const glLabel    = gradeLevel === 'ALL' ? 'All Grade Levels' : `Grade ${gradeLevel}`
+  const secLabel   = section === 'ALL' ? 'All Sections' : section
+  const scopeLabel = gradeLevel !== 'ALL' && section === 'ALL' ? `${glLabel} (Whole Grade Level)` : `${glLabel} – ${secLabel}`
+
+  const COLS = ['Filipino','English','Mathematics','Science','AP','ValuesEd','TLE','MAPEH','SPFL']
+  const header = ['Rank','Name','LRN','Grade Level','Section', ...COLS, 'Average'].join(',')
+
+  const rows = rankedStudents.value.map(r => [
+    r.rank,
+    `"${r.name}"`,
+    r.lrn,
+    r.grade_level || '',
+    `"${r.section}"`,
+    ...COLS.map(c => r[c] !== '' && r[c] !== undefined ? r[c] : ''),
+    r.average
+  ].join(','))
+
+  const csv  = [
+    `"Rankings Report – ${scopeLabel} – ${termLabel}"`,
+    header,
+    ...rows
+  ].join('\n')
+
+  const blob = new Blob([csv], { type: 'text/csv' })
+  const url  = URL.createObjectURL(blob)
+  const a    = document.createElement('a')
+  a.href     = url
+  a.download = `rankings_${sectionLabel.replace(/\s+/g,'-')}_${termLabel.replace(/\s+/g,'-')}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 // --- GENERIC CRUD METHODS ---
 async function deleteRecord(table, id, fetchCallback) {
   if (!confirm(`Are you sure you want to delete this record from ${table}?`)) return
@@ -755,6 +937,13 @@ function printCard() {
 
       <button @click="activeTab = 'announcements'" :class="activeTab === 'announcements' ? 'border-school-primary text-school-primary font-semibold' : 'border-transparent text-slate-500 hover:text-slate-700'" class="py-3 px-1 border-b-2 text-sm transition-colors flex items-center gap-2 whitespace-nowrap">
         <span>Announcements</span>
+      </button>
+
+      <button @click="activeTab = 'rankings'; fetchAllGrades()" :class="activeTab === 'rankings' ? 'border-amber-600 text-amber-600 font-semibold' : 'border-transparent text-slate-500 hover:text-slate-700'" class="py-3 px-1 border-b-2 text-sm transition-colors flex items-center gap-2 whitespace-nowrap">
+        <span class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+          Rankings
+        </span>
       </button>
     </div>
 
@@ -1264,6 +1453,134 @@ function printCard() {
     <div v-if="activeTab === 'announcements'" class="-mx-4 sm:-mx-6">
       <AdminAnnouncementsView />
     </div>
+
+    <!-- TAB: RANKINGS -->
+    <div v-if="activeTab === 'rankings'" class="space-y-4">
+
+      <!-- Controls -->
+      <div class="flex flex-wrap gap-3 items-center bg-white p-4 rounded-lg border shadow-sm no-print">
+        <div class="flex items-center gap-2">
+          <label class="text-xs font-semibold uppercase text-slate-600">Grade Level:</label>
+          <select v-model="rankingsGradeLevel" class="p-2 border rounded-md text-sm font-semibold text-slate-800 bg-slate-50">
+            <option value="ALL">All Grade Levels</option>
+            <option v-for="gl in uniqueGradeLevels" :key="gl" :value="gl">Grade {{ gl }}</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-2">
+          <label class="text-xs font-semibold uppercase text-slate-600">Section:</label>
+          <select v-model="rankingsSection" class="p-2 border rounded-md text-sm font-semibold text-slate-800 bg-slate-50">
+            <option value="ALL">All Sections</option>
+            <option v-for="sec in uniqueSections.filter(s => rankingsGradeLevel === 'ALL' || students.some(st => st.section === s && String(st.grade_level) === String(rankingsGradeLevel)))" :key="sec" :value="sec">{{ sec }}</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-2">
+          <label class="text-xs font-semibold uppercase text-slate-600">Term:</label>
+          <select v-model="rankingsTerm" class="p-2 border rounded-md text-sm font-semibold text-slate-800 bg-slate-50">
+            <option value="ALL">Final Average (All Terms)</option>
+            <option value="term 1">Term 1</option>
+            <option value="term 2">Term 2</option>
+            <option value="term 3">Term 3</option>
+          </select>
+        </div>
+        <button v-if="rankingsLoading" disabled class="ml-auto px-4 py-2 bg-slate-300 text-slate-500 text-sm rounded-lg cursor-not-allowed">Loading…</button>
+        <div v-else class="ml-auto flex gap-2">
+          <button @click="fetchAllGrades()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium rounded-lg border transition">↻ Refresh</button>
+          <button @click="downloadRankingsCSV()" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium rounded-lg transition">⬇ Download CSV</button>
+        </div>
+      </div>
+
+      <!-- Summary badge -->
+      <div class="flex gap-3 flex-wrap no-print">
+        <div class="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2 text-sm">
+          <span class="text-amber-700 font-semibold">{{ rankedStudents.length }}</span>
+          <span class="text-slate-500 ml-1">student(s) ranked</span>
+        </div>
+        <div class="bg-blue-50 border border-blue-200 rounded-lg px-4 py-2 text-sm font-semibold text-blue-700" v-if="rankingsGradeLevel !== 'ALL' && rankingsSection === 'ALL'">
+          🏫 Whole Grade {{ rankingsGradeLevel }} Ranking — all sections combined
+        </div>
+        <div class="bg-slate-50 border border-slate-200 rounded-lg px-4 py-2 text-sm text-slate-600" v-else>
+          {{ rankingsSection !== 'ALL' ? `Section ${rankingsSection}` : 'Per-section ranking' }}
+        </div>
+        <div class="bg-slate-50 border border-slate-200 rounded-lg px-4 py-2 text-sm text-slate-500">
+          {{ rankingsTerm === 'ALL' ? 'Final average (all 3 terms required)' : rankingsTerm.replace('term ','Term ') + ' grades' }}
+        </div>
+      </div>
+
+      <!-- Rankings Table -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <table class="w-full text-left border-collapse min-w-max text-xs">
+          <thead>
+            <tr class="bg-amber-700 text-white text-xs uppercase">
+              <th class="p-3 text-center w-12">Rank</th>
+              <th class="p-3 sticky left-0 bg-amber-700 z-10 w-48">Student</th>
+              <th class="p-3 text-center">Gr.</th>
+              <th class="p-3 text-center">Section</th>
+              <th class="p-3 text-center">Filipino</th>
+              <th class="p-3 text-center">English</th>
+              <th class="p-3 text-center">Math</th>
+              <th class="p-3 text-center">Science</th>
+              <th class="p-3 text-center">AP</th>
+              <th class="p-3 text-center">Values Ed</th>
+              <th class="p-3 text-center">TLE</th>
+              <th class="p-3 text-center bg-orange-700">MAPEH</th>
+              <th class="p-3 text-center">SPFL</th>
+              <th class="p-3 text-center bg-emerald-700 w-20">Average</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <template v-for="(r, idx) in rankedStudents" :key="r.lrn">
+              <!-- Section divider: show when per-section mode and section changes -->
+              <tr v-if="rankingsSection === 'ALL' && rankingsGradeLevel === 'ALL' && (idx === 0 || r.section !== rankedStudents[idx-1].section)"
+                  class="bg-amber-800">
+                <td colspan="14" class="px-4 py-2 text-xs font-bold text-white uppercase tracking-widest">
+                  📋 Section: {{ r.section }}
+                </td>
+              </tr>
+              <tr :class="[
+                r.rank === 1 ? 'bg-amber-50' : r.rank === 2 ? 'bg-slate-50' : r.rank === 3 ? 'bg-orange-50' : 'hover:bg-slate-50',
+                'transition-colors'
+              ]">
+                <!-- Rank badge -->
+                <td class="p-3 text-center font-bold">
+                  <span :class="[
+                    'inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold',
+                    r.rank === 1 ? 'bg-amber-400 text-white' :
+                    r.rank === 2 ? 'bg-slate-400 text-white' :
+                    r.rank === 3 ? 'bg-orange-400 text-white' : 'bg-slate-100 text-slate-600'
+                  ]">{{ r.rank }}</span>
+                </td>
+                <td class="p-3 font-semibold text-slate-800 sticky left-0 bg-inherit z-10">
+                  {{ r.name }}
+                  <div class="text-[10px] font-mono text-slate-400 font-normal">{{ r.lrn }}</div>
+                </td>
+                <td class="p-3 text-center text-slate-500 text-xs">{{ r.grade_level ? `G${r.grade_level}` : '–' }}</td>
+                <td class="p-3 text-center text-slate-600">{{ r.section }}</td>
+                <td class="p-2 text-center" :class="r.Filipino !== '' && r.Filipino < 75 ? 'text-red-600 font-semibold' : 'text-slate-700'">{{ r.Filipino !== '' ? r.Filipino : '–' }}</td>
+                <td class="p-2 text-center" :class="r.English !== '' && r.English < 75 ? 'text-red-600 font-semibold' : 'text-slate-700'">{{ r.English !== '' ? r.English : '–' }}</td>
+                <td class="p-2 text-center" :class="r.Mathematics !== '' && r.Mathematics < 75 ? 'text-red-600 font-semibold' : 'text-slate-700'">{{ r.Mathematics !== '' ? r.Mathematics : '–' }}</td>
+                <td class="p-2 text-center" :class="r.Science !== '' && r.Science < 75 ? 'text-red-600 font-semibold' : 'text-slate-700'">{{ r.Science !== '' ? r.Science : '–' }}</td>
+                <td class="p-2 text-center" :class="r.AP !== '' && r.AP < 75 ? 'text-red-600 font-semibold' : 'text-slate-700'">{{ r.AP !== '' ? r.AP : '–' }}</td>
+                <td class="p-2 text-center" :class="r.ValuesEd !== '' && r.ValuesEd < 75 ? 'text-red-600 font-semibold' : 'text-slate-700'">{{ r.ValuesEd !== '' ? r.ValuesEd : '–' }}</td>
+                <td class="p-2 text-center" :class="r.TLE !== '' && r.TLE < 75 ? 'text-red-600 font-semibold' : 'text-slate-700'">{{ r.TLE !== '' ? r.TLE : '–' }}</td>
+                <td class="p-2 text-center bg-orange-50/60" :class="r.MAPEH !== '' && r.MAPEH < 75 ? 'text-red-600 font-bold' : 'text-orange-700 font-semibold'">{{ r.MAPEH !== '' ? r.MAPEH : '–' }}</td>
+                <td class="p-2 text-center text-slate-500 italic">{{ r.SPFL !== '' ? r.SPFL : '–' }}</td>
+                <td class="p-2 text-center font-bold text-emerald-700 bg-emerald-50/40">{{ r.average }}</td>
+              </tr>
+            </template>
+            <tr v-if="rankedStudents.length === 0 && !rankingsLoading">
+              <td colspan="14" class="p-10 text-center text-slate-400">
+                No students with complete grades found for the selected filter.<br>
+                <span class="text-xs">Grades for all 3 terms are required to appear in rankings.</span>
+              </td>
+            </tr>
+            <tr v-if="rankingsLoading">
+              <td colspan="14" class="p-10 text-center text-slate-400">Loading grades…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+    </div><!-- end rankings tab -->
 
     <!-- ── EDIT TEACHER MODAL ─────────────────────────────────────────────── -->
     <div v-if="editingTeacher" class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">

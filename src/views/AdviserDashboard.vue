@@ -427,6 +427,29 @@ const datePresentCount = computed(() =>
 )
 
 // ─── Roster helpers ───────────────────────────────────────────
+const batchGradeLevel   = ref('')
+const batchGLSaving     = ref(false)
+const batchGLSuccess    = ref(false)
+
+async function batchUpdateGradeLevel() {
+  if (!batchGradeLevel.value || !mySection.value) return
+  if (!confirm(`Set all ${students.value.length} students in ${mySection.value} to Grade ${batchGradeLevel.value}?`)) return
+  batchGLSaving.value  = true
+  batchGLSuccess.value = false
+  const { error } = await supabase
+    .from('students')
+    .update({ grade_level: batchGradeLevel.value })
+    .eq('section', mySection.value)
+  batchGLSaving.value = false
+  if (error) {
+    errorMessage.value = `Batch update failed: ${error.message}`
+  } else {
+    batchGLSuccess.value = true
+    await fetchStudents()
+    setTimeout(() => { batchGLSuccess.value = false }, 3000)
+  }
+}
+
 async function addStudent() {
   if (!newStudent.value.lrn || !newStudent.value.name) return
   
@@ -709,6 +732,30 @@ function printCard() {
             Add +
           </button>
         </div>
+      </div>
+
+      <!-- Batch Grade Level Update -->
+      <div class="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex flex-wrap items-center gap-3">
+        <span class="text-xs font-bold uppercase text-amber-800 tracking-wide">Batch Set Grade Level:</span>
+        <span class="text-xs text-slate-500">Set all {{ students.length }} students in <strong>{{ mySection }}</strong> to:</span>
+        <select v-model="batchGradeLevel" class="p-1.5 border border-amber-300 rounded text-xs font-semibold bg-white text-slate-800">
+          <option value="">— Select Grade —</option>
+          <option value="7">Grade 7</option>
+          <option value="8">Grade 8</option>
+          <option value="9">Grade 9</option>
+          <option value="10">Grade 10</option>
+          <option value="11">Grade 11</option>
+          <option value="12">Grade 12</option>
+        </select>
+        <button
+          @click="batchUpdateGradeLevel"
+          :disabled="!batchGradeLevel || batchGLSaving"
+          class="px-3 py-1.5 rounded text-xs font-bold transition"
+          :class="batchGradeLevel && !batchGLSaving ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-slate-200 text-slate-400 cursor-not-allowed'"
+        >
+          {{ batchGLSaving ? 'Updating…' : 'Apply to All' }}
+        </button>
+        <span v-if="batchGLSuccess" class="text-xs font-semibold text-emerald-600">✓ Grade level updated for all students!</span>
       </div>
 
       <!-- Side-by-Side Tables -->

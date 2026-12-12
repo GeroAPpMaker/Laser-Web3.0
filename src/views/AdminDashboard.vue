@@ -773,17 +773,15 @@ function subjectAvg(lrn, subject) {
   if (subject === 'MAPEH') {
     const maAvg = subjectAvg(lrn, 'MA')
     const pehAvg = subjectAvg(lrn, 'PEH')
-    const vals = [maAvg, pehAvg].map(Number).filter(v => v > 0)
+    // MAPEH final grade only shows when BOTH MA and PEH have a final grade
+    if (maAvg === '' || pehAvg === '') return ''
+    const vals = [Number(maAvg), Number(pehAvg)].filter(v => v > 0)
     if (!vals.length) return ''
     return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
   }
-  // Average only the terms that have an entered grade (> 0).
-  // This allows partial grading and fixes SPFL where the admin seeds rows
-  // with grade = 0 before the teacher fills them in.
-  const vals = ['term 1','term 2','term 3']
-    .map(t => Number(gradeVal(lrn, subject, t)))
-    .filter(v => v > 0)
-  if (!vals.length) return ''
+  // Final grade only shows when ALL THREE terms have a grade entered (> 0).
+  const vals = ['term 1','term 2','term 3'].map(t => Number(gradeVal(lrn, subject, t)))
+  if (vals.some(v => !(v > 0))) return ''
   return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(0)
 }
 

@@ -76,6 +76,12 @@ const spflTeacherEmail = ref('')
 const spflSelected = ref([])   // array of LRN strings for Vue reactivity
 const spflAssigning = ref(false)
 
+// SPFL unenroll panel
+const spflUnenrollPanel = ref(false)
+const spflUnenrollSection = ref('')
+const spflUnenrollSelected = ref([])  // array of LRN strings
+const spflUnenrolling = ref(false)
+
 const spflSectionStudents = computed(() =>
   spflSection.value ? students.value.filter(s => s.section === spflSection.value) : []
 )
@@ -85,6 +91,14 @@ const spflEnrolledLrns = computed(() => {
   grades.value.filter(g => g.subject === 'SPFL').forEach(g => set.add(String(g.lrn).trim()))
   return set
 })
+const spflEnrolledSectionStudents = computed(() =>
+  spflUnenrollSection.value
+    ? students.value.filter(s =>
+        s.section === spflUnenrollSection.value &&
+        spflEnrolledLrns.value.has(String(s.lrn).trim())
+      )
+    : []
+)
 
 function toggleSpflStudent(lrn) {
   const idx = spflSelected.value.indexOf(lrn)
@@ -145,6 +159,53 @@ async function assignSpfl() {
   showSuccess(`SPFL assigned to ${toAssign.length} student(s). Update their grades in the table below.`)
   spflSelected.value = []
   await fetchGrades()
+}
+
+function toggleSpflUnenroll(lrn) {
+  const idx = spflUnenrollSelected.value.indexOf(lrn)
+  if (idx >= 0) spflUnenrollSelected.value.splice(idx, 1)
+  else spflUnenrollSelected.value.push(lrn)
+}
+
+function selectAllSpflUnenroll() {
+  const enrolled = spflEnrolledSectionStudents.value.map(s => String(s.lrn).trim())
+  if (enrolled.length && enrolled.every(lrn => spflUnenrollSelected.value.includes(lrn))) {
+    // all selected → deselect all
+    spflUnenrollSelected.value = []
+  } else {
+    // select all enrolled
+    spflUnenrollSelected.value = [...enrolled]
+  }
+}
+
+async function unenrollSpfl() {
+  if (!spflUnenrollSelected.value.length) { errorMessage.value = 'No students selected.'; return }
+  spflUnenrolling.value = true
+  errorMessage.value = ''
+  for (const lrn of spflUnenrollSelected.value) {
+    const { error } = await supabase
+      .from('grades')
+      .delete()
+      .eq('lrn', lrn)
+      .eq('subject', 'SPFL')
+      .eq('section', spflUnenrollSection.value)
+      .eq('school_year', '2026-2027')
+    if (error) {
+      errorMessage.value = `Failed to unenroll ${lrn}: ${error.message}`
+      spflUnenrolling.value = false
+      return
+    }
+  }
+  const count = spflUnenrollSelected.value.length
+  spflUnenrolling.value = false
+  showSuccess(`${count} student(s) unenrolled from SPFL.`)
+  spflUnenrollSelected.value = []
+  await fetchGrades()
+}
+
+async function unenrollAllSpfl() {
+  selectAllSpflUnenroll()
+  await unenrollSpfl()
 }
 
 // Distinct options for filter dropdowns
@@ -1279,6 +1340,82 @@ function printCard() {
               class="px-4 py-1.5 text-sm bg-amber-500 text-white rounded-lg hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {{ spflAssigning ? 'Assigning…' : `Assign SPFL to ${spflSelected.length} student(s)` }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SPFL Unenroll Panel -->
+      <div class="bg-white rounded-xl border border-rose-200 shadow-sm overflow-hidden">
+        <button
+          @click="spflUnenrollPanel = !spflUnenrollPanel"
+          class="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-rose-800 bg-rose-50 hover:bg-rose-100 transition-colors"
+        >
+          <span>🗑️ Unenroll Students from SPFL (Korean)</span>
+          <span class="text-xs font-normal text-rose-600">{{ spflUnenrollPanel ? '▲ Hide' : '▼ Show' }}</span>
+        </button>
+        <div v-if="spflUnenrollPanel" class="p-4 space-y-3">
+          <div class="flex flex-wrap gap-3 items-end">
+            <div class="flex-1 min-w-[180px]">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Section</label>
+              <select v-model="spflUnenrollSection" class="w-full p-2 border rounded-md text-sm">
+                <option value="" disabled>— Pick a section —</option>
+                <option v-for="sec in uniqueSections" :key="sec" :value="sec">{{ sec }}</option>
+              </select>
+            </div>
+          </div>
+
+          <div v-if="spflEnrolledSectionStudents.length" class="border rounded-lg overflow-hidden">
+            <div class="bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600 flex justify-between items-center">
+              <span>Enrolled in SPFL — {{ spflUnenrollSection }} ({{ spflEnrolledSectionStudents.length }})</span>
+              <button
+                type="button"
+                @click="selectAllSpflUnenroll"
+                class="text-xs font-medium text-rose-700 hover:text-rose-900 hover:underline"
+              >
+                {{
+                  spflEnrolledSectionStudents.map(s => String(s.lrn).trim()).every(lrn => spflUnenrollSelected.includes(lrn))
+                    ? 'Deselect All' : 'Select All'
+                }}
+              </button>
+            </div>
+            <div class="max-h-64 overflow-y-auto divide-y">
+              <label
+                v-for="stu in spflEnrolledSectionStudents"
+                :key="stu.lrn"
+                class="flex items-center gap-3 px-3 py-2 hover:bg-rose-50 cursor-pointer text-sm"
+              >
+                <input
+                  type="checkbox"
+                  :checked="spflUnenrollSelected.includes(String(stu.lrn).trim())"
+                  @change="toggleSpflUnenroll(String(stu.lrn).trim())"
+                  class="accent-rose-500"
+                />
+                <span class="flex-1">{{ stu.name }}</span>
+                <span class="font-mono text-xs text-slate-400">{{ stu.lrn }}</span>
+              </label>
+            </div>
+          </div>
+          <p v-else-if="spflUnenrollSection" class="text-sm text-slate-500">No enrolled SPFL students found in this section.</p>
+
+          <div class="flex justify-end gap-3 pt-1">
+            <button
+              @click="spflUnenrollSelected = []"
+              class="px-3 py-1.5 text-sm border rounded-lg hover:bg-slate-50"
+            >Clear</button>
+            <button
+              @click="unenrollAllSpfl"
+              :disabled="!spflUnenrollSection || !spflEnrolledSectionStudents.length || spflUnenrolling"
+              class="px-4 py-1.5 text-sm bg-rose-100 text-rose-800 border border-rose-300 rounded-lg hover:bg-rose-200 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {{ spflUnenrolling ? 'Unenrolling…' : 'Unenroll All' }}
+            </button>
+            <button
+              @click="unenrollSpfl"
+              :disabled="!spflUnenrollSection || !spflUnenrollSelected.length || spflUnenrolling"
+              class="px-4 py-1.5 text-sm bg-rose-600 text-white rounded-lg hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {{ spflUnenrolling ? 'Unenrolling…' : `Unenroll ${spflUnenrollSelected.length} student(s)` }}
             </button>
           </div>
         </div>

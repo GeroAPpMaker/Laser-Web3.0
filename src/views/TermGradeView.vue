@@ -26,7 +26,8 @@ const subjectsList = ref([
   'ValuesEd',
   'TLE',
   'MA',
-  'PEH'
+  'PEH',
+  'SPFL'
 ])
 
 onMounted(async () => {

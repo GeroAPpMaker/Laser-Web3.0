@@ -1033,3 +1033,54 @@ create policy "announcements: admin or dept_head update"
 create policy "announcements: admin delete"
   on public.announcements for delete to authenticated
   using (public.get_my_role() = 'admin');
+
+-- ============================================================
+-- grades table: RLS policies for subject teachers
+-- Run this in the Supabase SQL editor.
+-- See supabase/grades_rls_migration.sql for the full file.
+-- ============================================================
+
+drop policy if exists "Teachers can insert their own grade rows"  on public.grades;
+drop policy if exists "Teachers can update their own grade rows"  on public.grades;
+drop policy if exists "Teachers can select their grade rows"      on public.grades;
+drop policy if exists "Admins have full access to grades"         on public.grades;
+
+alter table public.grades enable row level security;
+
+create policy "Admins have full access to grades"
+  on public.grades for all to authenticated
+  using (exists (select 1 from public.profiles where profiles.id = auth.uid() and profiles.role = 'admin'))
+  with check (exists (select 1 from public.profiles where profiles.id = auth.uid() and profiles.role = 'admin'));
+
+create policy "Teachers can select their grade rows"
+  on public.grades for select to authenticated
+  using (exists (
+    select 1 from public.teacher_subject_assignments tsa
+    where tsa.teacher_email = (auth.jwt() ->> 'email')
+      and tsa.section = grades.section
+      and tsa.subject = grades.subject
+  ));
+
+create policy "Teachers can insert their own grade rows"
+  on public.grades for insert to authenticated
+  with check (exists (
+    select 1 from public.teacher_subject_assignments tsa
+    where tsa.teacher_email = (auth.jwt() ->> 'email')
+      and tsa.section = grades.section
+      and tsa.subject = grades.subject
+  ));
+
+create policy "Teachers can update their own grade rows"
+  on public.grades for update to authenticated
+  using (exists (
+    select 1 from public.teacher_subject_assignments tsa
+    where tsa.teacher_email = (auth.jwt() ->> 'email')
+      and tsa.section = grades.section
+      and tsa.subject = grades.subject
+  ))
+  with check (exists (
+    select 1 from public.teacher_subject_assignments tsa
+    where tsa.teacher_email = (auth.jwt() ->> 'email')
+      and tsa.section = grades.section
+      and tsa.subject = grades.subject
+  ));

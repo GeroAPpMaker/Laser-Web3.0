@@ -92,6 +92,19 @@ function toggleSpflStudent(lrn) {
   else spflSelected.value.push(lrn)
 }
 
+function selectAllSpfl() {
+  const unenrolled = spflSectionStudents.value
+    .map(s => String(s.lrn).trim())
+    .filter(lrn => !spflEnrolledLrns.value.has(lrn))
+  if (unenrolled.every(lrn => spflSelected.value.includes(lrn))) {
+    // all already selected → deselect all
+    spflSelected.value = spflSelected.value.filter(lrn => !unenrolled.includes(lrn))
+  } else {
+    // select all unenrolled not yet in selection
+    unenrolled.forEach(lrn => { if (!spflSelected.value.includes(lrn)) spflSelected.value.push(lrn) })
+  }
+}
+
 async function assignSpfl() {
   if (!spflSelected.value.length) { errorMessage.value = 'No students selected.'; return }
   spflAssigning.value = true
@@ -1217,9 +1230,21 @@ function printCard() {
           </div>
 
           <div v-if="spflSectionStudents.length" class="border rounded-lg overflow-hidden">
-            <div class="bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600 flex justify-between">
+            <div class="bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600 flex justify-between items-center">
               <span>Students in {{ spflSection }}</span>
-              <span class="text-slate-400">Check students taking SPFL</span>
+              <button
+                type="button"
+                @click="selectAllSpfl"
+                class="text-xs font-medium text-amber-700 hover:text-amber-900 hover:underline"
+              >
+                {{
+                  spflSectionStudents
+                    .map(s => String(s.lrn).trim())
+                    .filter(lrn => !spflEnrolledLrns.has(lrn))
+                    .every(lrn => spflSelected.includes(lrn))
+                  ? 'Deselect All' : 'Select All'
+                }}
+              </button>
             </div>
             <div class="max-h-64 overflow-y-auto divide-y">
               <label

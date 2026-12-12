@@ -65,19 +65,59 @@ async function loadClassData() {
 
   const { section: currentSection, subject: currentSubject } = selectedAssignment.value
 
-  const { data: studentData, error: studentErr } = await supabase
-    .from('students')
-    .select('lrn, name')
-    .eq('section', currentSection)
-    .order('name', { ascending: true })
+  // For SPFL (elective), only show students who were enrolled by the admin.
+  // We fetch the enrolled LRNs first (any term — just need membership), then
+  // load the matching student records so non-enrolled students never appear.
+  if (currentSubject === 'SPFL') {
+    const { data: enrolledRows, error: enrollErr } = await supabase
+      .from('grades')
+      .select('lrn')
+      .eq('section', currentSection)
+      .eq('subject', 'SPFL')
+      .eq('school_year', schoolYear.value)
 
-  if (studentErr) {
-    showMessage('error', 'Failed to load student list.')
-    loading.value = false
-    return
+    if (enrollErr) {
+      showMessage('error', 'Failed to load SPFL enrollment list.')
+      loading.value = false
+      return
+    }
+
+    const enrolledLrns = [...new Set((enrolledRows || []).map(r => r.lrn))]
+
+    if (!enrolledLrns.length) {
+      showMessage('info', 'No students are enrolled in SPFL for this section yet. Ask an admin to assign them first.')
+      loading.value = false
+      return
+    }
+
+    const { data: studentData, error: studentErr } = await supabase
+      .from('students')
+      .select('lrn, name')
+      .in('lrn', enrolledLrns)
+      .order('name', { ascending: true })
+
+    if (studentErr) {
+      showMessage('error', 'Failed to load student list.')
+      loading.value = false
+      return
+    }
+
+    students.value = studentData || []
+  } else {
+    const { data: studentData, error: studentErr } = await supabase
+      .from('students')
+      .select('lrn, name')
+      .eq('section', currentSection)
+      .order('name', { ascending: true })
+
+    if (studentErr) {
+      showMessage('error', 'Failed to load student list.')
+      loading.value = false
+      return
+    }
+
+    students.value = studentData || []
   }
-
-  students.value = studentData || []
 
   const { data: gradeData, error: gradeErr } = await supabase
     .from('grades')

@@ -1115,6 +1115,150 @@ function printCard() {
         </div>
       </div>
 
+      <!-- ── SF9 Monthly Attendance Summary (encodes class_days + days_present) ── -->
+      <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+
+        <!-- Panel header -->
+        <div class="bg-[#002060] px-5 py-3 flex flex-wrap items-center gap-3">
+          <span class="text-white font-bold text-sm tracking-wide">📊 SF9 Monthly Attendance Summary</span>
+          <span class="text-blue-200 text-xs ml-2">Set total class days per month and days present per student — values appear on the SF9 print card.</span>
+          <span v-if="attendanceError" class="text-red-300 text-xs font-medium ml-auto">{{ attendanceError }}</span>
+        </div>
+
+        <!-- Instructions bar -->
+        <div class="bg-slate-50 border-b border-slate-200 px-5 py-2 text-xs text-slate-500">
+          Enter total school days in the <strong>Class Days</strong> row, then enter each student's <strong>days present</strong> per month. Days absent is computed automatically. Values save on blur (click away from cell).
+        </div>
+
+        <!-- Scrollable grid -->
+        <div class="overflow-x-auto">
+          <table class="border-collapse text-xs" style="min-width:900px;width:100%;">
+            <thead>
+              <tr class="bg-[#002060] text-white font-bold uppercase tracking-wide">
+                <th class="p-2 border border-slate-500 text-center w-8">#</th>
+                <th class="p-2 border border-slate-500 text-left" style="min-width:160px;">LEARNER'S NAME</th>
+                <th v-for="m in MONTHS" :key="m" class="p-1 border border-slate-500 text-center" style="min-width:60px;">{{ m }}</th>
+                <th class="p-2 border border-slate-500 text-center" style="min-width:60px;">TOTAL</th>
+              </tr>
+              <!-- Class Days row -->
+              <tr class="bg-amber-50">
+                <td class="p-1 border border-slate-400 text-center font-bold text-amber-700 text-[10px]"></td>
+                <td class="p-2 border border-slate-400 font-bold text-amber-800 text-[11px]">Class Days</td>
+                <td v-for="m in MONTHS" :key="m" class="p-1 border border-slate-400 text-center">
+                  <input
+                    type="number"
+                    min="0"
+                    :value="classDays[m] ?? ''"
+                    @blur="saveClassDays(m, $event.target.value)"
+                    class="w-10 text-center text-xs border border-amber-300 rounded bg-amber-50 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
+                    :class="{ 'border-amber-500 bg-amber-100': saving['class:' + m] }"
+                    placeholder="0"
+                  />
+                </td>
+                <td class="p-2 border border-slate-400 text-center font-bold text-amber-800">{{ getTotalClassDays() || '' }}</td>
+              </tr>
+            </thead>
+            <tbody>
+
+              <!-- ── MALE ── -->
+              <tr class="bg-[#002060] text-white">
+                <td :colspan="MONTHS.length + 3" class="p-1.5 pl-4 border border-slate-500 font-bold text-xs tracking-widest">MALE</td>
+              </tr>
+              <template v-for="(s, idx) in maleStudents" :key="s.id">
+                <!-- Present row -->
+                <tr class="border-b border-slate-100 bg-white hover:bg-slate-50">
+                  <td class="p-1 border border-slate-300 text-center font-bold text-slate-500 align-middle" :rowspan="2">{{ idx + 1 }}</td>
+                  <td class="p-1 border border-slate-300 font-semibold text-slate-800 text-[11px] align-middle" :rowspan="2">{{ s.name }}</td>
+                  <td v-for="m in MONTHS" :key="m" class="p-1 border border-slate-300 text-center">
+                    <div class="flex flex-col items-center gap-0.5">
+                      <input
+                        type="number"
+                        min="0"
+                        :value="getDaysPresent(s.lrn, m) || ''"
+                        @blur="saveAttendance(s.lrn, m, $event.target.value)"
+                        class="w-10 text-center text-xs border border-emerald-300 rounded bg-emerald-50 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                        :class="{ 'border-amber-400 bg-amber-50': saving[s.lrn + ':' + m] }"
+                        placeholder="0"
+                        title="Days Present"
+                      />
+                      <span class="text-[9px] text-slate-400 leading-none">P</span>
+                    </div>
+                  </td>
+                  <td class="p-1 border border-slate-300 text-center font-bold text-emerald-700 align-middle" :rowspan="2">
+                    {{ getTotalPresent(s.lrn) || '' }}<br>
+                    <span class="text-[9px] font-normal text-red-500">{{ getTotalAbsent(s.lrn) || '' }}</span>
+                  </td>
+                </tr>
+                <!-- Absent row (read-only computed) -->
+                <tr class="bg-red-50/40 border-b border-slate-200">
+                  <td v-for="m in MONTHS" :key="m" class="p-1 border border-slate-200 text-center">
+                    <div class="flex flex-col items-center gap-0.5">
+                      <span class="inline-block w-10 text-center text-xs text-red-500 font-semibold leading-5">{{ getDaysAbsent(s.lrn, m) || '' }}</span>
+                      <span class="text-[9px] text-slate-400 leading-none">A</span>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+              <tr v-if="maleStudents.length === 0">
+                <td :colspan="MONTHS.length + 3" class="p-3 text-center text-slate-400 border border-slate-300">No Male students recorded.</td>
+              </tr>
+
+              <!-- ── FEMALE ── -->
+              <tr class="bg-[#002060] text-white">
+                <td :colspan="MONTHS.length + 3" class="p-1.5 pl-4 border border-slate-500 font-bold text-xs tracking-widest">FEMALE</td>
+              </tr>
+              <template v-for="(s, idx) in femaleStudents" :key="s.id">
+                <!-- Present row -->
+                <tr class="border-b border-slate-100 bg-white hover:bg-slate-50">
+                  <td class="p-1 border border-slate-300 text-center font-bold text-slate-500 align-middle" :rowspan="2">{{ idx + 1 }}</td>
+                  <td class="p-1 border border-slate-300 font-semibold text-slate-800 text-[11px] align-middle" :rowspan="2">{{ s.name }}</td>
+                  <td v-for="m in MONTHS" :key="m" class="p-1 border border-slate-300 text-center">
+                    <div class="flex flex-col items-center gap-0.5">
+                      <input
+                        type="number"
+                        min="0"
+                        :value="getDaysPresent(s.lrn, m) || ''"
+                        @blur="saveAttendance(s.lrn, m, $event.target.value)"
+                        class="w-10 text-center text-xs border border-emerald-300 rounded bg-emerald-50 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                        :class="{ 'border-amber-400 bg-amber-50': saving[s.lrn + ':' + m] }"
+                        placeholder="0"
+                        title="Days Present"
+                      />
+                      <span class="text-[9px] text-slate-400 leading-none">P</span>
+                    </div>
+                  </td>
+                  <td class="p-1 border border-slate-300 text-center font-bold text-emerald-700 align-middle" :rowspan="2">
+                    {{ getTotalPresent(s.lrn) || '' }}<br>
+                    <span class="text-[9px] font-normal text-red-500">{{ getTotalAbsent(s.lrn) || '' }}</span>
+                  </td>
+                </tr>
+                <!-- Absent row (read-only computed) -->
+                <tr class="bg-red-50/40 border-b border-slate-200">
+                  <td v-for="m in MONTHS" :key="m" class="p-1 border border-slate-200 text-center">
+                    <div class="flex flex-col items-center gap-0.5">
+                      <span class="inline-block w-10 text-center text-xs text-red-500 font-semibold leading-5">{{ getDaysAbsent(s.lrn, m) || '' }}</span>
+                      <span class="text-[9px] text-slate-400 leading-none">A</span>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+              <tr v-if="femaleStudents.length === 0">
+                <td :colspan="MONTHS.length + 3" class="p-3 text-center text-slate-400 border border-slate-300">No Female students recorded.</td>
+              </tr>
+
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Legend -->
+        <div class="border-t border-slate-200 bg-slate-50 px-5 py-2 flex flex-wrap gap-6 text-[11px] text-slate-500">
+          <span><span class="font-bold text-emerald-700">P</span> = Days Present (editable, saves on blur)</span>
+          <span><span class="font-bold text-red-500">A</span> = Days Absent (computed: Class Days − Present)</span>
+          <span>TOTAL column shows <span class="font-bold text-emerald-700">total present</span> / <span class="font-bold text-red-500">total absent</span> across all months</span>
+        </div>
+
+      </div>
+
     </template>
 
     <!-- ══════════════════════════════ COMMENTS TAB ══════════════════════════ -->

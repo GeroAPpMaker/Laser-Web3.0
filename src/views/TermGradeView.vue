@@ -124,7 +124,12 @@ const formattedStudents = computed(() => {
     const termGrades = student.grades.filter(
       g => String(g.term).toLowerCase().trim() === selectedTerm.value.toLowerCase().trim()
     )
-    
+
+    // Check if this student is enrolled in SPFL (has any SPFL grade row across all terms)
+    const isSpflEnrolled = student.grades.some(
+      g => String(g.subject).toUpperCase().trim() === 'SPFL'
+    )
+
     const subjectGrades = {}
     let total = 0
     let count = 0
@@ -138,11 +143,21 @@ const formattedStudents = computed(() => {
       const key = matchedSubject || g.subject
       subjectGrades[key] = g.grade
 
-      if (g.grade !== null && g.grade !== undefined && g.grade !== '') {
-        total += Number(g.grade)
-        count++
+      // SPFL is an elective — only include in average if the student is enrolled.
+      // Core subjects are always included.
+      const isSpfl = String(g.subject).toUpperCase().trim() === 'SPFL'
+      if (!isSpfl || isSpflEnrolled) {
+        if (g.grade !== null && g.grade !== undefined && g.grade !== '') {
+          total += Number(g.grade)
+          count++
+        }
       }
     })
+
+    // Students not enrolled in SPFL get an empty cell for that column
+    if (!isSpflEnrolled) {
+      subjectGrades['SPFL'] = ''
+    }
 
     const average = count > 0 ? (total / count).toFixed(2) : 'N/A'
 

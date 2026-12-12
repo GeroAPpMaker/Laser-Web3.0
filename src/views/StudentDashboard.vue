@@ -108,28 +108,31 @@ const termCardLoading = ref(false)
 const termCardError = ref('')
 const termCardGrades = ref([])
 
-// Subjects in the same order as the rest of the app
+// Subjects in canonical display order (SPFL is elective — appears dynamically)
 const subjectsList = [
   'Filipino', 'English', 'Mathematics', 'Science',
-  'AP', 'ValuesEd', 'TLE', 'MA', 'PEH',
+  'AP', 'ValuesEd', 'TLE', 'MA', 'PEH', 'SPFL',
 ]
 
-// Build { [subject]: { 1: grade, 2: grade, 3: grade } } from raw rows
+// Build { [subject]: { 1: grade, 2: grade, 3: grade } } from raw rows.
+// Grade rows store term as 'term 1', 'term 2', 'term 3' — parse the number out.
 const gradesMatrix = computed(() => {
   const matrix = {}
   for (const row of termCardGrades.value) {
     const subj = row.subject
-    const term = Number(row.term)
+    const termNum = parseInt(String(row.term).replace(/\D/g, ''), 10)
+    if (!subj || isNaN(termNum)) continue
     if (!matrix[subj]) matrix[subj] = {}
-    matrix[subj][term] = row.grade
+    matrix[subj][termNum] = row.grade
   }
   return matrix
 })
 
-// Sorted list of all subjects that appear in the fetched data
+// Sorted list of all subjects that appear in the fetched data.
+// SPFL only shows if the student has SPFL grade rows (i.e. is enrolled).
 const termCardSubjects = computed(() => {
   const fromData = Object.keys(gradesMatrix.value)
-  // Keep canonical order first, then any extras
+  // Keep canonical order first, then any unexpected extras
   const ordered = subjectsList.filter(s => fromData.includes(s))
   const extras = fromData.filter(s => !subjectsList.includes(s))
   return [...ordered, ...extras]
@@ -152,10 +155,26 @@ async function fetchTermCard() {
   termCardLoading.value = true
   termCardError.value = ''
   try {
+    // Look up this student's LRN from the students table using section + name.
+    // This ensures we only fetch grades belonging to the logged-in student,
+    // and that SPFL rows from other students in the same section never appear.
+    const { data: studentRow, error: stuErr } = await supabase
+      .from('students')
+      .select('lrn')
+      .eq('section', saved.section)
+      .eq('name', saved.name)
+      .maybeSingle()
+
+    if (stuErr) throw stuErr
+    if (!studentRow?.lrn) {
+      termCardError.value = 'Could not find your student record. Please contact your adviser.'
+      return
+    }
+
     const { data, error } = await supabase
       .from('grades')
       .select('*')
-      .eq('section', saved.section)
+      .eq('lrn', studentRow.lrn)
     if (error) throw error
     termCardGrades.value = data || []
   } catch (err) {

@@ -788,10 +788,10 @@ function subjectAvg(lrn, subject) {
 }
 
 function finalAvg(lrn) {
-  // General average uses: Filipino, English, Math, Science, AP, ValuesEd, TLE, MAPEH
-  // + SPFL only if the student is enrolled in it (elective)
-  // MA and PEH sub-rows are excluded — MAPEH composite row is used instead
-  const forAvg = SUBJECTS_SF9.filter(s => !s.sub && (!s.elective || hasElective(lrn, s.key)))
+  // General Average uses only the core subjects (Filipino, English, Math, Science,
+  // AP, ValuesEd, TLE, MAPEH). Electives (SPFL) are shown on the card but are
+  // NOT included in the final grade computation per DepEd SF9 rules.
+  const forAvg = SUBJECTS_SF9.filter(s => !s.sub && !s.elective)
   const avgs = forAvg.map(s => Number(subjectAvg(lrn, s.key))).filter(v => v > 0)
   if (!avgs.length) return ''
   return (avgs.reduce((a, b) => a + b, 0) / avgs.length).toFixed(0)

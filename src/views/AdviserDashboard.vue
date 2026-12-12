@@ -567,7 +567,9 @@ function subjectAvg(lrn, subject) {
 }
 
 function finalAvg(lrn) {
-  const forAvg = SUBJECTS_SF9.filter(s => !s.sub && (!s.elective || hasElective(lrn, s.key)))
+  // General Average uses only the core subjects — electives (SPFL) are shown
+  // on the card but are NOT included in the final grade computation.
+  const forAvg = SUBJECTS_SF9.filter(s => !s.sub && !s.elective)
   const avgs = forAvg.map(s => Number(subjectAvg(lrn, s.key))).filter(v => v > 0)
   if (!avgs.length) return ''
   return (avgs.reduce((a, b) => a + b, 0) / avgs.length).toFixed(0)

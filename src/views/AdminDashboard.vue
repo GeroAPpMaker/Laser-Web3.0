@@ -93,10 +93,32 @@ function toggleSpflStudent(lrn) {
 }
 
 async function assignSpfl() {
-  const toAssign = spflSelected.value.filter(lrn => !spflEnrolledLrns.value.has(lrn))
-  if (!toAssign.length) { errorMessage.value = 'No new students selected (already enrolled ones are skipped).'; return }
+  if (!spflSelected.value.length) { errorMessage.value = 'No students selected.'; return }
   spflAssigning.value = true
   errorMessage.value = ''
+
+  // Always query the DB directly for currently-enrolled LRNs — do not rely on
+  // the filtered grades.value which may not include SPFL rows at all.
+  const { data: existingRows, error: checkErr } = await supabase
+    .from('grades')
+    .select('lrn')
+    .eq('subject', 'SPFL')
+    .eq('section', spflSection.value)
+    .eq('school_year', '2026-2027')
+  if (checkErr) {
+    errorMessage.value = `Failed to check enrollment: ${checkErr.message}`
+    spflAssigning.value = false
+    return
+  }
+  const alreadyEnrolled = new Set((existingRows || []).map(r => String(r.lrn).trim()))
+
+  const toAssign = spflSelected.value.filter(lrn => !alreadyEnrolled.has(lrn))
+  if (!toAssign.length) {
+    errorMessage.value = 'All selected students are already enrolled in SPFL.'
+    spflAssigning.value = false
+    return
+  }
+
   const rows = []
   for (const lrn of toAssign) {
     const stu = students.value.find(s => String(s.lrn).trim() === lrn)

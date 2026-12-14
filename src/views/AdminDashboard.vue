@@ -526,6 +526,7 @@ function buildStudentRow(student, term) {
   const row  = { lrn: student.lrn, name: student.name, section: student.section, grade_level: student.grade_level || '' }
 
   let total = 0, count = 0
+  let incomplete = false   // set to true if any required subject is missing
 
   CORE.forEach(subj => {
     const val = term === 'ALL'
@@ -536,9 +537,10 @@ function buildStudentRow(student, term) {
       : getGrade(subj, term)
     row[subj] = val !== null ? Number(val.toFixed(2)) : ''
     if (val !== null) { total += val; count++ }
+    else { incomplete = true }
   })
 
-  // MAPEH per-term or averaged
+  // MAPEH per-term or averaged — requires BOTH MA and PEH
   const maVal  = term === 'ALL'
     ? (() => { const v = ['term 1','term 2','term 3'].map(t => getGrade('MA', t)).filter(v => v !== null); return v.length === 3 ? v.reduce((a,b)=>a+b,0)/v.length : null })()
     : getGrade('MA', term)
@@ -546,10 +548,12 @@ function buildStudentRow(student, term) {
     ? (() => { const v = ['term 1','term 2','term 3'].map(t => getGrade('PEH', t)).filter(v => v !== null); return v.length === 3 ? v.reduce((a,b)=>a+b,0)/v.length : null })()
     : getGrade('PEH', term)
 
-  const mapehParts = [maVal, pehVal].filter(v => v !== null)
-  const mapeh      = mapehParts.length ? mapehParts.reduce((a,b)=>a+b,0)/mapehParts.length : null
+  const mapeh = (maVal !== null && pehVal !== null)
+    ? (maVal + pehVal) / 2
+    : null
   row['MAPEH'] = mapeh !== null ? Number(mapeh.toFixed(2)) : ''
   if (mapeh !== null) { total += mapeh; count++ }
+  else { incomplete = true }
 
   // SPFL (elective) — include only if enrolled
   const hasSpfl = allGrades.value.some(g => String(g.lrn).trim() === lrn && g.subject === 'SPFL')
@@ -563,7 +567,7 @@ function buildStudentRow(student, term) {
     row['SPFL'] = ''
   }
 
-  row.average = count > 0 ? Number((total / count).toFixed(2)) : null
+  row.average = (!incomplete && count > 0) ? Number((total / count).toFixed(2)) : null
   return row
 }
 
@@ -1757,7 +1761,7 @@ function printCard() {
             <tr v-if="rankedStudents.length === 0 && !rankingsLoading">
               <td colspan="14" class="p-10 text-center text-slate-400">
                 No students with complete grades found for the selected filter.<br>
-                <span class="text-xs">Grades for all 3 terms are required to appear in rankings.</span>
+                <span class="text-xs">All 8 subjects (Filipino, English, Mathematics, Science, AP, Values Ed, TLE, MAPEH) must have grades to appear in rankings.</span>
               </td>
             </tr>
             <tr v-if="rankingsLoading">

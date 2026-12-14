@@ -502,7 +502,7 @@ watch(rankingsGradeLevel, () => { rankingsSection.value = 'ALL' })
 
 async function fetchAllGrades() {
   rankingsLoading.value = true
-  const { data, error } = await supabase.from('grades').select('*')
+  const { data, error } = await supabase.from('grades').select('*').eq('school_year', '2026-2027')
   rankingsLoading.value = false
   if (error) { errorMessage.value = `Failed to fetch grades: ${error.message}`; return }
   allGrades.value = data || []
@@ -662,7 +662,7 @@ function downloadRankingsCSV() {
   const url  = URL.createObjectURL(blob)
   const a    = document.createElement('a')
   a.href     = url
-  a.download = `rankings_${sectionLabel.replace(/\s+/g,'-')}_${termLabel.replace(/\s+/g,'-')}.csv`
+  a.download = `rankings_${secLabel.replace(/\s+/g,'-')}_${termLabel.replace(/\s+/g,'-')}.csv`
   a.click()
   URL.revokeObjectURL(url)
 }

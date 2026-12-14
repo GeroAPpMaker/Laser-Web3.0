@@ -497,20 +497,57 @@ const uniqueGradeLevels = computed(() => {
   return [...new Set(levels)].sort((a, b) => Number(a) - Number(b))
 })
 
-// Reset section when grade level changes
+// Reset section dropdown when grade level changes
 watch(rankingsGradeLevel, () => { rankingsSection.value = 'ALL' })
 
+// Fetch grades for the currently selected scope in a SINGLE query using .in() on section.
+// Never auto-fetches on filter changes — called only by the Load/Refresh button.
 async function fetchAllGrades() {
+  if (rankingsLoading.value) return          // prevent concurrent calls
   rankingsLoading.value = true
-  const { data, error } = await supabase.from('grades').select('*').eq('school_year', '2026-2027')
-  rankingsLoading.value = false
-  if (error) { errorMessage.value = `Failed to fetch grades: ${error.message}`; return }
-  allGrades.value = data || []
-}
+  allGrades.value = []
+  errorMessage.value = ''
 
-watch(activeTab, (tab) => {
-  if (tab === 'rankings' && !allGrades.value.length) fetchAllGrades()
-})
+  // Determine which sections to include
+  let sections = null   // null → no section filter (whole school — avoid if possible)
+  if (rankingsSection.value !== 'ALL') {
+    sections = [rankingsSection.value]
+  } else if (rankingsGradeLevel.value !== 'ALL') {
+    const gl = String(rankingsGradeLevel.value)
+    sections = [...new Set(
+      students.value.filter(s => String(s.grade_level) === gl).map(s => s.section).filter(Boolean)
+    )]
+  }
+
+  try {
+    let query = supabase
+      .from('grades')
+      .select('lrn, subject, term, grade')
+      .eq('school_year', '2026-2027')
+
+    if (sections !== null) {
+      query = query.in('section', sections)
+    }
+
+    // Paginate to get all rows regardless of Supabase's default 1 000-row cap
+    let allData = []
+    let from = 0
+    const pageSize = 1000
+    while (true) {
+      const { data, error } = await query.range(from, from + pageSize - 1)
+      if (error) throw error
+      if (!data || data.length === 0) break
+      allData = allData.concat(data)
+      if (data.length < pageSize) break
+      from += pageSize
+    }
+    allGrades.value = allData
+  } catch (err) {
+    errorMessage.value = `Failed to fetch grades: ${err.message}`
+  } finally {
+    rankingsLoading.value = false
+  }
+}
 
 // Build a per-student grade row from allGrades, restricted to a specific term (or all terms)
 function buildStudentRow(student, term) {
@@ -526,7 +563,6 @@ function buildStudentRow(student, term) {
   const row  = { lrn: student.lrn, name: student.name, section: student.section, grade_level: student.grade_level || '' }
 
   let total = 0, count = 0
-  let incomplete = false   // set to true if any of the 7 core subjects is missing
 
   CORE.forEach(subj => {
     const val = term === 'ALL'
@@ -537,13 +573,11 @@ function buildStudentRow(student, term) {
       : getGrade(subj, term)
     row[subj] = val !== null ? Number(val.toFixed(2)) : ''
     if (val !== null) { total += val; count++ }
-    else { incomplete = true }
   })
 
   // MAPEH is computed from MA + PEH sub-rows (never stored as 'MAPEH' directly).
   // Per-term: average of whichever of MA/PEH are present (mirrors SF9 mapehTermAvg).
   // ALL-terms: both MA and PEH must have all 3 terms (mirrors SF9 subjectAvg for MAPEH).
-  // MAPEH is a required subject — its absence sets incomplete = true.
   const maVal  = term === 'ALL'
     ? (() => { const v = ['term 1','term 2','term 3'].map(t => getGrade('MA', t)).filter(v => v !== null); return v.length === 3 ? v.reduce((a,b)=>a+b,0)/v.length : null })()
     : getGrade('MA', term)
@@ -555,7 +589,6 @@ function buildStudentRow(student, term) {
   const mapeh = mapehParts.length > 0 ? mapehParts.reduce((a, b) => a + b, 0) / mapehParts.length : null
   row['MAPEH'] = mapeh !== null ? Number(mapeh.toFixed(2)) : ''
   if (mapeh !== null) { total += mapeh; count++ }
-  else { incomplete = true }
 
   // SPFL (elective) — include only if enrolled
   const hasSpfl = allGrades.value.some(g => String(g.lrn).trim() === lrn && g.subject === 'SPFL')
@@ -569,7 +602,7 @@ function buildStudentRow(student, term) {
     row['SPFL'] = ''
   }
 
-  row.average = (!incomplete && count > 0) ? Number((total / count).toFixed(2)) : null
+  row.average = count > 0 ? Number((total / count).toFixed(2)) : null
   return row
 }
 
@@ -589,8 +622,21 @@ const rankedStudents = computed(() => {
     return glMatch && secMatch
   })
 
-  // Build rows and filter to those with an average
-  const rows = pool.map(s => buildStudentRow(s, term)).filter(r => r.average !== null)
+  // Build all rows first
+  const allRows = pool.map(s => buildStudentRow(s, term))
+
+  // Determine which subjects have been entered for at least one student in this pool+term.
+  // A student must have ALL of those subjects to be included — prevents inflated averages
+  // from missing subjects being skipped in the denominator.
+  const RANKED_SUBJECTS = ['Filipino','English','Mathematics','Science','AP','ValuesEd','TLE','MAPEH']
+  const enteredSubjects = RANKED_SUBJECTS.filter(subj =>
+    allRows.some(r => r[subj] !== '' && r[subj] !== null && r[subj] !== undefined)
+  )
+
+  const rows = allRows.filter(r =>
+    r.average !== null &&
+    enteredSubjects.every(subj => r[subj] !== '' && r[subj] !== null && r[subj] !== undefined)
+  )
 
   // ── Whole Grade Level ranking (grade level set + all sections) ──────────────
   if (gradeLevel !== 'ALL' && section === 'ALL') {
@@ -1044,7 +1090,7 @@ function printCard() {
         <span>Announcements</span>
       </button>
 
-      <button @click="activeTab = 'rankings'; fetchAllGrades()" :class="activeTab === 'rankings' ? 'border-amber-600 text-amber-600 font-semibold' : 'border-transparent text-slate-500 hover:text-slate-700'" class="py-3 px-1 border-b-2 text-sm transition-colors flex items-center gap-2 whitespace-nowrap">
+      <button @click="activeTab = 'rankings'" :class="activeTab === 'rankings' ? 'border-amber-600 text-amber-600 font-semibold' : 'border-transparent text-slate-500 hover:text-slate-700'" class="py-3 px-1 border-b-2 text-sm transition-colors flex items-center gap-2 whitespace-nowrap">
         <span class="flex items-center gap-1.5">
           <span class="w-2 h-2 rounded-full bg-amber-500"></span>
           Rankings
@@ -1760,14 +1806,19 @@ function printCard() {
                 <td class="p-2 text-center font-bold text-emerald-700 bg-emerald-50/40">{{ r.average }}</td>
               </tr>
             </template>
-            <tr v-if="rankedStudents.length === 0 && !rankingsLoading">
-              <td colspan="14" class="p-10 text-center text-slate-400">
-                No students with complete grades found for the selected filter.<br>
-                <span class="text-xs">All 8 subjects (Filipino, English, Mathematics, Science, AP, Values Ed, TLE, MAPEH) must have grades for the selected term to appear in rankings.</span>
-              </td>
-            </tr>
             <tr v-if="rankingsLoading">
               <td colspan="14" class="p-10 text-center text-slate-400">Loading grades…</td>
+            </tr>
+            <tr v-else-if="allGrades.length === 0">
+              <td colspan="14" class="p-10 text-center text-slate-400">
+                Select a Grade Level or Section above, then click <strong>↻ Refresh</strong> to load rankings.
+              </td>
+            </tr>
+            <tr v-else-if="rankedStudents.length === 0">
+              <td colspan="14" class="p-10 text-center text-slate-400">
+                No students found for the selected filter.<br>
+                <span class="text-xs">Students need at least one subject grade for the selected term to appear in rankings.</span>
+              </td>
             </tr>
           </tbody>
         </table>

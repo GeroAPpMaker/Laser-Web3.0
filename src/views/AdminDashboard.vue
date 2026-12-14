@@ -526,7 +526,7 @@ function buildStudentRow(student, term) {
   const row  = { lrn: student.lrn, name: student.name, section: student.section, grade_level: student.grade_level || '' }
 
   let total = 0, count = 0
-  let incomplete = false   // set to true if any required subject is missing
+  let incomplete = false   // set to true if any of the 7 core subjects is missing
 
   CORE.forEach(subj => {
     const val = term === 'ALL'
@@ -540,7 +540,10 @@ function buildStudentRow(student, term) {
     else { incomplete = true }
   })
 
-  // MAPEH per-term or averaged — requires BOTH MA and PEH
+  // MAPEH is computed from MA + PEH sub-rows (never stored as 'MAPEH' directly).
+  // Per-term: average of whichever of MA/PEH are present (mirrors SF9 mapehTermAvg).
+  // ALL-terms: both MA and PEH must have all 3 terms (mirrors SF9 subjectAvg for MAPEH).
+  // MAPEH is a required subject — its absence sets incomplete = true.
   const maVal  = term === 'ALL'
     ? (() => { const v = ['term 1','term 2','term 3'].map(t => getGrade('MA', t)).filter(v => v !== null); return v.length === 3 ? v.reduce((a,b)=>a+b,0)/v.length : null })()
     : getGrade('MA', term)
@@ -548,9 +551,8 @@ function buildStudentRow(student, term) {
     ? (() => { const v = ['term 1','term 2','term 3'].map(t => getGrade('PEH', t)).filter(v => v !== null); return v.length === 3 ? v.reduce((a,b)=>a+b,0)/v.length : null })()
     : getGrade('PEH', term)
 
-  const mapeh = (maVal !== null && pehVal !== null)
-    ? (maVal + pehVal) / 2
-    : null
+  const mapehParts = [maVal, pehVal].filter(v => v !== null)
+  const mapeh = mapehParts.length > 0 ? mapehParts.reduce((a, b) => a + b, 0) / mapehParts.length : null
   row['MAPEH'] = mapeh !== null ? Number(mapeh.toFixed(2)) : ''
   if (mapeh !== null) { total += mapeh; count++ }
   else { incomplete = true }
@@ -1761,7 +1763,7 @@ function printCard() {
             <tr v-if="rankedStudents.length === 0 && !rankingsLoading">
               <td colspan="14" class="p-10 text-center text-slate-400">
                 No students with complete grades found for the selected filter.<br>
-                <span class="text-xs">All 8 subjects (Filipino, English, Mathematics, Science, AP, Values Ed, TLE, MAPEH) must have grades to appear in rankings.</span>
+                <span class="text-xs">All 8 subjects (Filipino, English, Mathematics, Science, AP, Values Ed, TLE, MAPEH) must have grades for the selected term to appear in rankings.</span>
               </td>
             </tr>
             <tr v-if="rankingsLoading">
